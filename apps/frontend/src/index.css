@@ -1,0 +1,42 @@
+@import './font/fonts.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #f47a00;
+  --color-primary-hover: #d96b00;
+  --color-gold: #f7b52c;
+  --color-red: #e5262a;
+  --color-charcoal: #606166;
+  --color-bg-main: #eef1f5;
+  --color-surface: #ffffff;
+  --color-text-primary: #1f2328;
+  --color-text-secondary: #5c6470;
+  --color-border: #dce1e8;
+}
+
+@layer base {
+  html {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: var(--color-text-primary);
+    background-color: var(--color-bg-main);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

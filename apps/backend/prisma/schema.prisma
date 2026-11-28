@@ -1,0 +1,193 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+}
+
+enum DocumentLanguage {
+  EN
+  VI
+}
+
+enum DocumentStatus {
+  ACTIVE
+  ARCHIVED
+  INACTIVE
+}
+
+model AdminUser {
+  id           String    @id @default(uuid())
+  username     String    @unique
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  role         AdminRole @default(ADMIN)
+  permissions  String[]  @default([])
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  createdChemicals Chemical[]         @relation("ChemicalCreatedBy")
+  updatedChemicals Chemical[]         @relation("ChemicalUpdatedBy")
+  uploadedDocs     ChemicalDocument[] @relation("DocumentUploadedBy")
+  auditLogs        AuditLog[]
+  updatedSettings  SystemSetting[]    @relation("SettingUpdatedBy")
+
+  createdEmployees Employee[]         @relation("EmployeeCreatedBy")
+  updatedEmployees Employee[]         @relation("EmployeeUpdatedBy")
+  createdCourses   TrainingCourse[]   @relation("TrainingCourseCreatedBy")
+  updatedCourses   TrainingCourse[]   @relation("TrainingCourseUpdatedBy")
+  recordedTrainings TrainingRecord[]  @relation("TrainingRecordRecordedBy")
+
+  @@map("admin_users")
+}
+
+model Chemical {
+  id           String   @id @default(uuid())
+  chemicalCode String   @unique @map("chemical_code")
+  chemicalName String   @map("chemical_name")
+  description  String?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String   @map("created_by")
+  updatedById  String   @map("updated_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  createdBy AdminUser          @relation("ChemicalCreatedBy", fields: [createdById], references: [id])
+  updatedBy AdminUser          @relation("ChemicalUpdatedBy", fields: [updatedById], references: [id])
+  documents ChemicalDocument[]
+
+  @@index([chemicalName])
+  @@index([isActive])
+  @@map("chemicals")
+}
+
+model ChemicalDocument {
+  id               String           @id @default(uuid())
+  chemicalId       String           @map("chemical_id")
+  language         DocumentLanguage
+  version          String
+  revisionDate     DateTime         @map("revision_date")
+  originalFileName String           @map("original_file_name")
+  storageKey       String           @unique @map("storage_key")
+  fileSize         Int              @map("file_size")
+  mimeType         String           @map("mime_type")
+  checksum         String
+  isCurrent        Boolean          @default(false) @map("is_current")
+  status           DocumentStatus   @default(ACTIVE)
+  notes            String?
+  uploadedById     String           @map("uploaded_by")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  chemical   Chemical  @relation(fields: [chemicalId], references: [id], onDelete: Restrict)
+  uploadedBy AdminUser @relation("DocumentUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([chemicalId, language, isCurrent])
+  @@index([status])
+  @@index([createdAt(sort: Desc)])
+  @@map("chemical_documents")
+}
+
+model SystemSetting {
+  key         String    @id
+  value       String
+  updatedById String?   @map("updated_by")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  updatedBy AdminUser? @relation("SettingUpdatedBy", fields: [updatedById], references: [id])
+
+  @@map("system_settings")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?  @map("user_id")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  description String
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user AdminUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model Employee {
+  id           String   @id @default(uuid())
+  employeeCode String   @unique @map("employee_code")
+  fullName     String   @map("full_name")
+  dateOfBirth  DateTime @map("date_of_birth") @db.Date
+  department   String
+  onboardDate  DateTime @map("onboard_date") @db.Date
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String   @map("created_by")
+  updatedById  String   @map("updated_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  createdBy       AdminUser        @relation("EmployeeCreatedBy", fields: [createdById], references: [id])
+  updatedBy       AdminUser        @relation("EmployeeUpdatedBy", fields: [updatedById], references: [id])
+  trainingRecords TrainingRecord[]
+
+  @@index([fullName])
+  @@index([department])
+  @@index([isActive])
+  @@map("employees")
+}
+
+model TrainingCourse {
+  id          String    @id @default(uuid())
+  courseCode  String    @unique @map("course_code")
+  title       String
+  description String?
+  category    String?
+  trainer     String?
+  sessionDate DateTime? @map("session_date")
+  isMandatory Boolean   @default(true) @map("is_mandatory")
+  isActive    Boolean   @default(true) @map("is_active")
+  targetDepartments String[] @default([]) @map("target_departments")
+  createdById String    @map("created_by")
+  updatedById String    @map("updated_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  createdBy       AdminUser        @relation("TrainingCourseCreatedBy", fields: [createdById], references: [id])
+  updatedBy       AdminUser        @relation("TrainingCourseUpdatedBy", fields: [updatedById], references: [id])
+  trainingRecords TrainingRecord[]
+
+  @@index([title])
+  @@index([isActive])
+  @@map("training_courses")
+}
+
+model TrainingRecord {
+  id           String   @id @default(uuid())
+  employeeId   String   @map("employee_id")
+  courseId     String   @map("course_id")
+  completedAt  DateTime @default(now()) @map("completed_at")
+  trainerName  String?  @map("trainer_name")
+  notes        String?
+  recordedById String   @map("recorded_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  employee   Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  course     TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  recordedBy AdminUser      @relation("TrainingRecordRecordedBy", fields: [recordedById], references: [id])
+
+  @@unique([employeeId, courseId])
+  @@index([employeeId])
+  @@index([courseId])
+  @@map("training_records")
+}
