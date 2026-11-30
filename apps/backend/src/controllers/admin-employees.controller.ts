@@ -5,7 +5,7 @@ import {
   UpdateEmployeeSchema,
   UpdateEmployeeStatusSchema,
 } from '@msds/shared';
-import { parseUuidParam } from '../lib/errors.js';
+import { parseBulkIds, parseUuidParam } from '../lib/errors.js';
 import { parsePagination } from '../lib/pagination.js';
 import { adminEmployeesService } from '../services/admin-employees.service.js';
 
@@ -101,6 +101,16 @@ export const adminEmployeesController = {
     try {
       const id = parseUuidParam(req.params.id, 'employee ID');
       const data = await adminEmployeesService.remove(id, req.admin!.id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async bulkRemove(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids = parseBulkIds(req.body);
+      const data = await adminEmployeesService.bulkRemove(ids, req.admin!.id);
       res.json({ success: true, data });
     } catch (err) {
       next(err);

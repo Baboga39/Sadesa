@@ -256,6 +256,37 @@ export const adminTrainingService = {
     return { id };
   },
 
+  async bulkDeleteCourses(ids: string[], adminId: string) {
+    const existing = await prisma.trainingCourse.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, courseCode: true },
+    });
+    if (existing.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    const foundIds = existing.map((c) => c.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.trainingCourse.deleteMany({ where: { id: { in: foundIds } } });
+      await recordAuditLog(
+        {
+          userId: adminId,
+          action: 'TRAINING_COURSE_BULK_DELETED',
+          entityType: 'TrainingCourse',
+          entityId: foundIds[0],
+          description: `Bulk deleted ${foundIds.length} training course(s)`,
+          metadata: {
+            deletedCount: foundIds.length,
+            codes: existing.map((c) => c.courseCode),
+          },
+        },
+        tx,
+      );
+    });
+
+    return { deletedCount: foundIds.length };
+  },
+
   async getCourseAttendance(id: string) {
     const course = await prisma.trainingCourse.findUnique({ where: { id } });
     if (!course) {

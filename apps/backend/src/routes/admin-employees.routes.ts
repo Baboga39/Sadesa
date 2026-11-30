@@ -10,6 +10,7 @@ adminEmployeesRouter.get('/', adminEmployeesController.list);
 adminEmployeesRouter.get('/:id', adminEmployeesController.getById);
 adminEmployeesRouter.post('/', adminEmployeesController.create);
 adminEmployeesRouter.post('/bulk-import', adminEmployeesController.bulkImport);
+adminEmployeesRouter.post('/bulk-delete', adminEmployeesController.bulkRemove);
 adminEmployeesRouter.put('/:id', adminEmployeesController.update);
 adminEmployeesRouter.patch('/:id/status', adminEmployeesController.updateStatus);
 adminEmployeesRouter.delete('/:id', adminEmployeesController.remove);

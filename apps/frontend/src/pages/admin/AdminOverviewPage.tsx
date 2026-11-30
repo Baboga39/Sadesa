@@ -10,6 +10,9 @@ import {
   QrCode,
   ArrowRight,
   Activity,
+  BarChart3,
+  PieChart,
+  GraduationCap,
 } from 'lucide-react';
 import type { ApiSuccessResponse, DocumentLanguage, DocumentStatus } from '@msds/shared';
 import { api } from '@/api/client';
@@ -26,6 +29,29 @@ interface DashboardData {
     activeChemicals: number;
     totalDocuments: number;
     recentlyUpdated: number;
+    activeEmployees: number;
+    activeCourses: number;
+    trainingCompletionRate: number;
+  };
+  charts: {
+    msdsCoverage: {
+      both: number;
+      enOnly: number;
+      viOnly: number;
+      missing: number;
+    };
+    departmentTraining: Array<{
+      department: string;
+      employeeCount: number;
+      completed: number;
+      required: number;
+      rate: number;
+    }>;
+    monthlyActivity: Array<{
+      month: string;
+      documents: number;
+      trainings: number;
+    }>;
   };
   recentDocuments: Array<{
     id: string;
@@ -145,6 +171,84 @@ export function AdminOverviewPage() {
             </Card>
           );
         })}
+      </div>
+
+      {/* Charts Section */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* 1. MSDS Coverage Donut Chart */}
+        <Card className="p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Độ phủ tài liệu MSDS</h2>
+              <p className="text-xs text-ink-secondary">
+                Trên {data?.stats.activeChemicals ?? 0} hóa chất đang hoạt động
+              </p>
+            </div>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
+              <PieChart className="h-4 w-4" />
+            </div>
+          </div>
+
+          {isLoading ? (
+            <Skeleton className="mt-5 h-48 w-full" />
+          ) : (
+            <MsdsCoverageDonut coverage={data?.charts.msdsCoverage} />
+          )}
+        </Card>
+
+        {/* 2. Department Training Completion Horizontal Bar Chart */}
+        <Card className="p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                Hoàn thành đào tạo theo phòng ban
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                Trung bình toàn công ty:{' '}
+                <strong className="text-ink">
+                  {data?.stats.trainingCompletionRate ?? 0}%
+                </strong>{' '}
+                ({data?.stats.activeEmployees ?? 0} nhân viên)
+              </p>
+            </div>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+              <GraduationCap className="h-4 w-4" />
+            </div>
+          </div>
+
+          {isLoading ? (
+            <Skeleton className="mt-5 h-48 w-full" />
+          ) : (
+            <DepartmentTrainingChart
+              items={data?.charts.departmentTraining ?? []}
+            />
+          )}
+        </Card>
+
+        {/* 3. Monthly Activity Column Chart */}
+        <Card className="p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                Hoạt động 6 tháng gần nhất
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                Tài liệu MSDS mới & lượt hoàn thành đào tạo
+              </p>
+            </div>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <BarChart3 className="h-4 w-4" />
+            </div>
+          </div>
+
+          {isLoading ? (
+            <Skeleton className="mt-5 h-48 w-full" />
+          ) : (
+            <MonthlyActivityChart
+              items={data?.charts.monthlyActivity ?? []}
+            />
+          )}
+        </Card>
       </div>
 
       {/* Main Content Grid */}
@@ -288,6 +392,202 @@ export function AdminOverviewPage() {
             </div>
           </Card>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function MsdsCoverageDonut({
+  coverage,
+}: {
+  coverage?: { both: number; enOnly: number; viOnly: number; missing: number };
+}) {
+  const c = coverage ?? { both: 0, enOnly: 0, viOnly: 0, missing: 0 };
+  const total = c.both + c.enOnly + c.viOnly + c.missing;
+  const covered = c.both + c.enOnly + c.viOnly;
+  const coveredPct = total > 0 ? Math.round((covered / total) * 100) : 0;
+
+  const segments = [
+    { label: 'Đủ EN + VI', value: c.both, color: '#10B981' },
+    { label: 'Chỉ có EN', value: c.enOnly, color: '#F47A00' },
+    { label: 'Chỉ có VI', value: c.viOnly, color: '#3B82F6' },
+    { label: 'Chưa có MSDS', value: c.missing, color: '#E2E8F0' },
+  ];
+
+  const radius = 50;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <div className="mt-5 flex flex-col items-center gap-5 sm:flex-row">
+      <div className="relative h-32 w-32 shrink-0">
+        <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+          {total === 0 ? (
+            <circle
+              cx="60"
+              cy="60"
+              r={radius}
+              fill="none"
+              stroke="#E2E8F0"
+              strokeWidth="14"
+            />
+          ) : (
+            segments.map((seg) => {
+              if (seg.value === 0) return null;
+              const dash = (seg.value / total) * circumference;
+              const dashOffset = -offset;
+              offset += dash;
+              return (
+                <circle
+                  key={seg.label}
+                  cx="60"
+                  cy="60"
+                  r={radius}
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth="14"
+                  strokeDasharray={`${dash} ${circumference - dash}`}
+                  strokeDashoffset={dashOffset}
+                />
+              );
+            })
+          )}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="text-xl font-bold tabular-nums text-ink">
+            {coveredPct}%
+          </span>
+          <span className="text-[10px] text-ink-muted">Đã có MSDS</span>
+        </div>
+      </div>
+
+      <div className="w-full space-y-2">
+        {segments.map((seg) => (
+          <div key={seg.label} className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2 text-ink-secondary">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: seg.color }}
+              />
+              <span>{seg.label}</span>
+            </div>
+            <span className="font-semibold tabular-nums text-ink">{seg.value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DepartmentTrainingChart({
+  items,
+}: {
+  items: Array<{
+    department: string;
+    employeeCount: number;
+    completed: number;
+    required: number;
+    rate: number;
+  }>;
+}) {
+  if (items.length === 0) {
+    return (
+      <p className="mt-8 text-center text-xs text-ink-muted">
+        Chưa có dữ liệu phòng ban.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-4 max-h-52 space-y-3 overflow-y-auto pr-1">
+      {items.map((item) => {
+        const barColor =
+          item.rate >= 80
+            ? 'bg-emerald-500'
+            : item.rate >= 50
+              ? 'bg-primary'
+              : 'bg-amber-500';
+        return (
+          <div key={item.department} className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="truncate font-medium text-ink">
+                {item.department}{' '}
+                <span className="font-normal text-ink-muted">
+                  ({item.employeeCount} NV)
+                </span>
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums text-ink">
+                {item.rate}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                style={{ width: `${Math.min(100, item.rate)}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MonthlyActivityChart({
+  items,
+}: {
+  items: Array<{ month: string; documents: number; trainings: number }>;
+}) {
+  const maxVal = Math.max(
+    1,
+    ...items.flatMap((i) => [i.documents, i.trainings]),
+  );
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-4 text-[11px] text-ink-secondary">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-sm bg-primary" />
+          Tài liệu MSDS
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-sm bg-blue-500" />
+          Hoàn thành đào tạo
+        </span>
+      </div>
+
+      <div className="mt-4 grid h-40 grid-cols-6 items-end gap-2 border-b border-line pb-2">
+        {items.map((item) => {
+          const docHeight = Math.round((item.documents / maxVal) * 100);
+          const trHeight = Math.round((item.trainings / maxVal) * 100);
+          return (
+            <div
+              key={item.month}
+              className="flex h-full flex-col items-center justify-end gap-1"
+              title={`${item.month}: ${item.documents} MSDS, ${item.trainings} lượt đào tạo`}
+            >
+              <div className="flex h-full w-full items-end justify-center gap-1">
+                <div
+                  className="w-2.5 rounded-t bg-primary transition-all duration-300"
+                  style={{
+                    height: item.documents > 0 ? `${Math.max(8, docHeight)}%` : '2px',
+                    opacity: item.documents > 0 ? 1 : 0.25,
+                  }}
+                />
+                <div
+                  className="w-2.5 rounded-t bg-blue-500 transition-all duration-300"
+                  style={{
+                    height: item.trainings > 0 ? `${Math.max(8, trHeight)}%` : '2px',
+                    opacity: item.trainings > 0 ? 1 : 0.25,
+                  }}
+                />
+              </div>
+              <span className="text-[10px] tabular-nums text-ink-muted">
+                {item.month.slice(0, 2)}/{item.month.slice(5)}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

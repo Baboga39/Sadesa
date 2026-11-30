@@ -398,4 +398,35 @@ export const adminEmployeesService = {
 
     return { id };
   },
+
+  async bulkRemove(ids: string[], adminId: string) {
+    const existing = await prisma.employee.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, employeeCode: true },
+    });
+    if (existing.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    const foundIds = existing.map((e) => e.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.employee.deleteMany({ where: { id: { in: foundIds } } });
+      await recordAuditLog(
+        {
+          userId: adminId,
+          action: 'EMPLOYEE_BULK_DELETED',
+          entityType: 'Employee',
+          entityId: foundIds[0],
+          description: `Bulk deleted ${foundIds.length} employee(s)`,
+          metadata: {
+            deletedCount: foundIds.length,
+            codes: existing.map((e) => e.employeeCode),
+          },
+        },
+        tx,
+      );
+    });
+
+    return { deletedCount: foundIds.length };
+  },
 };

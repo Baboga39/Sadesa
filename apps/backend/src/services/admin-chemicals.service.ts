@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError } from '../lib/errors.js';
 import { buildPaginationMeta, type ParsedPagination } from '../lib/pagination.js';
 import { prisma } from '../lib/prisma.js';
 import { recordAuditLog } from './audit.service.js';
+import { storageService } from './storage.service.js';
 
 export const adminChemicalsService = {
   async list(
@@ -296,5 +297,49 @@ export const adminChemicalsService = {
 
       return chem;
     });
+  },
+
+  async bulkRemove(ids: string[], adminId: string) {
+    const chemicals = await prisma.chemical.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        chemicalCode: true,
+        chemicalName: true,
+        documents: { select: { storageKey: true } },
+      },
+    });
+    if (chemicals.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    const foundIds = chemicals.map((c) => c.id);
+    const storageKeys = chemicals.flatMap((c) => c.documents.map((d) => d.storageKey));
+
+    await prisma.$transaction(async (tx) => {
+      await tx.chemicalDocument.deleteMany({
+        where: { chemicalId: { in: foundIds } },
+      });
+      await tx.chemical.deleteMany({
+        where: { id: { in: foundIds } },
+      });
+      await recordAuditLog(
+        {
+          userId: adminId,
+          action: 'CHEMICAL_BULK_DELETED',
+          entityType: 'Chemical',
+          entityId: foundIds[0],
+          description: `Bulk deleted ${foundIds.length} chemical(s)`,
+          metadata: {
+            deletedCount: foundIds.length,
+            codes: chemicals.map((c) => c.chemicalCode),
+          },
+        },
+        tx,
+      );
+    });
+
+    await Promise.all(storageKeys.map((key) => storageService.delete(key).catch(() => {})));
+    return { deletedCount: foundIds.length };
   },
 };

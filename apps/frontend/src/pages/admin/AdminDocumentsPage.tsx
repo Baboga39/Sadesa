@@ -38,6 +38,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { BulkDeleteBar } from "@/components/shared/BulkDeleteBar";
+import { useRowSelection } from "@/hooks/useRowSelection";
 
 interface AdminDocItem {
   id: string;
@@ -371,6 +373,29 @@ export function AdminDocumentsPage() {
   const docs = docsRes?.data ?? [];
   const docsMeta = docsRes?.meta;
 
+  const selection = useRowSelection(docs.map((d) => d.id));
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const res = await api.post<ApiSuccessResponse<{ deletedCount: number }>>(
+        "/admin/documents/bulk-delete",
+        { ids },
+      );
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      toast.success(`Đã xóa ${data.deletedCount} tài liệu.`);
+      selection.clear();
+      queryClient.invalidateQueries({ queryKey: ["admin-documents"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-chemicals-all"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["public-chemicals-all"] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, t("common.somethingWentWrong")));
+    },
+  });
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -468,6 +493,16 @@ export function AdminDocumentsPage() {
         </div>
       </Card>
 
+      <BulkDeleteBar
+        selectedCount={selection.selectedCount}
+        isDeleting={bulkDeleteMutation.isPending}
+        itemLabel="tài liệu"
+        onClear={selection.clear}
+        onConfirmDelete={() =>
+          bulkDeleteMutation.mutate(Array.from(selection.selectedIds))
+        }
+      />
+
       {/* Documents Table */}
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -489,6 +524,18 @@ export function AdminDocumentsPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-surface-secondary text-xs font-medium text-ink-secondary">
                 <tr>
+                  <th className="w-10 py-3 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn tất cả tài liệu trên trang"
+                      checked={selection.allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selection.someVisibleSelected;
+                      }}
+                      onChange={selection.toggleAllVisible}
+                      className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                    />
+                  </th>
                   <th className="px-5 py-3">{t("adminDocuments.colChemical")}</th>
                   <th className="px-5 py-3">{t("adminDocuments.colLanguage")}</th>
                   <th className="px-5 py-3">{t("adminDocuments.colVersion")}</th>
@@ -502,8 +549,19 @@ export function AdminDocumentsPage() {
                 {docs.map((doc) => (
                   <tr
                     key={doc.id}
-                    className="transition-colors hover:bg-surface-secondary/60"
+                    className={`transition-colors hover:bg-surface-secondary/60 ${
+                      selection.selectedIds.has(doc.id) ? "bg-primary/5" : ""
+                    }`}
                   >
+                    <td className="w-10 py-3.5 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn ${doc.originalFileName}`}
+                        checked={selection.selectedIds.has(doc.id)}
+                        onChange={() => selection.toggleOne(doc.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                      />
+                    </td>
                     <td className="px-5 py-3.5">
                       <p className="font-medium text-ink">
                         {doc.chemical.chemicalName}

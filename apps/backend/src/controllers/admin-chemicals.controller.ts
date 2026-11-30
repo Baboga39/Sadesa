@@ -5,7 +5,7 @@ import {
   UpdateChemicalSchema,
   UpdateChemicalStatusSchema,
 } from '@msds/shared';
-import { parseUuidParam } from '../lib/errors.js';
+import { parseBulkIds, parseUuidParam } from '../lib/errors.js';
 import { parsePagination } from '../lib/pagination.js';
 import { adminChemicalsService } from '../services/admin-chemicals.service.js';
 
@@ -73,6 +73,16 @@ export const adminChemicalsController = {
         isActive,
         req.admin!.id,
       );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async bulkRemove(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids = parseBulkIds(req.body);
+      const data = await adminChemicalsService.bulkRemove(ids, req.admin!.id);
       res.json({ success: true, data });
     } catch (err) {
       next(err);

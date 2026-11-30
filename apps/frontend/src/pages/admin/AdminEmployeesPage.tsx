@@ -46,6 +46,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/shared/EmptyState';
+import { BulkDeleteBar } from '@/components/shared/BulkDeleteBar';
+import { useRowSelection } from '@/hooks/useRowSelection';
 
 export function AdminEmployeesPage() {
   const { t } = useI18n();
@@ -113,6 +115,29 @@ export function AdminEmployeesPage() {
 
   // Reset page on filter change
   useEffect(() => { setPage(1); }, [search, statusFilter, departmentFilter]);
+
+  const selection = useRowSelection(employees.map((e) => e.id));
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const res = await api.post<ApiSuccessResponse<{ deletedCount: number }>>(
+        '/admin/employees/bulk-delete',
+        { ids },
+      );
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      toast.success(`Đã xóa ${data.deletedCount} nhân viên.`);
+      selection.clear();
+      queryClient.invalidateQueries({ queryKey: ['admin-employees-all'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-training-courses-all'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['public-training-employees-all'] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, t('common.somethingWentWrong')));
+    },
+  });
 
   const { data: employeeDetail, isLoading: detailLoading } = useQuery({
     queryKey: ['admin-employee-detail', historyEmployee?.id],
@@ -445,6 +470,16 @@ export function AdminEmployeesPage() {
         </div>
       </Card>
 
+      <BulkDeleteBar
+        selectedCount={selection.selectedCount}
+        isDeleting={bulkDeleteMutation.isPending}
+        itemLabel="nhân viên"
+        onClear={selection.clear}
+        onConfirmDelete={() =>
+          bulkDeleteMutation.mutate(Array.from(selection.selectedIds))
+        }
+      />
+
       {/* Table */}
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -470,6 +505,18 @@ export function AdminEmployeesPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-surface-secondary text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                 <tr>
+                  <th className="w-10 py-3 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn tất cả nhân viên trên trang"
+                      checked={selection.allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selection.someVisibleSelected;
+                      }}
+                      onChange={selection.toggleAllVisible}
+                      className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                    />
+                  </th>
                   <th className="px-4 py-3">{t('adminEmployees.colCode')}</th>
                   <th className="px-4 py-3">{t('adminEmployees.colFullName')}</th>
                   <th className="px-4 py-3">{t('adminEmployees.colDepartment')}</th>
@@ -487,7 +534,21 @@ export function AdminEmployeesPage() {
                   const allDone = totalCourses > 0 && completed >= totalCourses;
 
                   return (
-                    <tr key={emp.id} className="hover:bg-surface-secondary/50">
+                    <tr
+                      key={emp.id}
+                      className={`hover:bg-surface-secondary/50 ${
+                        selection.selectedIds.has(emp.id) ? 'bg-primary/5' : ''
+                      }`}
+                    >
+                      <td className="w-10 py-3 pl-4 pr-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Chọn ${emp.fullName}`}
+                          checked={selection.selectedIds.has(emp.id)}
+                          onChange={() => selection.toggleOne(emp.id)}
+                          className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                        />
+                      </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-ink">
                         {emp.employeeCode}
                       </td>

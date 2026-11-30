@@ -44,6 +44,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { BulkDeleteBar } from "@/components/shared/BulkDeleteBar";
+import { useRowSelection } from "@/hooks/useRowSelection";
 
 interface AdminChemicalItem {
   id: string;
@@ -120,6 +122,29 @@ export function AdminChemicalsPage() {
 
   // Reset to page 1 when filter/search changes
   useEffect(() => { setPage(1); }, [search, statusFilter]);
+
+  const selection = useRowSelection(items.map((i) => i.id));
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const res = await api.post<ApiSuccessResponse<{ deletedCount: number }>>(
+        "/admin/chemicals/bulk-delete",
+        { ids },
+      );
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      toast.success(`Đã xóa ${data.deletedCount} hóa chất.`);
+      selection.clear();
+      queryClient.invalidateQueries({ queryKey: ["admin-chemicals-all"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-documents"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["public-chemicals-all"] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, t("common.somethingWentWrong")));
+    },
+  });
 
   const {
     register,
@@ -385,6 +410,16 @@ export function AdminChemicalsPage() {
         </div>
       </Card>
 
+      <BulkDeleteBar
+        selectedCount={selection.selectedCount}
+        isDeleting={bulkDeleteMutation.isPending}
+        itemLabel="hóa chất"
+        onClear={selection.clear}
+        onConfirmDelete={() =>
+          bulkDeleteMutation.mutate(Array.from(selection.selectedIds))
+        }
+      />
+
       {/* Table */}
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -412,6 +447,18 @@ export function AdminChemicalsPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-surface-secondary text-xs font-medium text-ink-secondary">
                 <tr>
+                  <th className="w-10 py-3 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn tất cả hóa chất trên trang"
+                      checked={selection.allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selection.someVisibleSelected;
+                      }}
+                      onChange={selection.toggleAllVisible}
+                      className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                    />
+                  </th>
                   <th className="px-5 py-3">{t("adminChemicals.colCode")}</th>
                   <th className="px-5 py-3">{t("adminChemicals.colChemical")}</th>
                   <th className="px-5 py-3">{t("adminChemicals.colMsdsLanguages")}</th>
@@ -424,8 +471,19 @@ export function AdminChemicalsPage() {
                 {items.map((item) => (
                   <tr
                     key={item.id}
-                    className="transition-colors hover:bg-surface-secondary/60"
+                    className={`transition-colors hover:bg-surface-secondary/60 ${
+                      selection.selectedIds.has(item.id) ? "bg-primary/5" : ""
+                    }`}
                   >
+                    <td className="w-10 py-3.5 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn ${item.chemicalName}`}
+                        checked={selection.selectedIds.has(item.id)}
+                        onChange={() => selection.toggleOne(item.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                      />
+                    </td>
                     <td className="px-5 py-3.5 font-mono text-xs font-semibold text-ink">
                       {item.chemicalCode}
                     </td>

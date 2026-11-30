@@ -523,4 +523,33 @@ export const adminDocumentsService = {
     await storageService.delete(doc.storageKey).catch(() => {});
     return { deletedId: doc.id };
   },
+
+  async bulkRemove(ids: string[], adminId: string) {
+    const docs = await prisma.chemicalDocument.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, storageKey: true, originalFileName: true },
+    });
+    if (docs.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    const foundIds = docs.map((d) => d.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.chemicalDocument.deleteMany({ where: { id: { in: foundIds } } });
+      await recordAuditLog(
+        {
+          userId: adminId,
+          action: 'DOCUMENT_BULK_DELETED',
+          entityType: 'ChemicalDocument',
+          entityId: foundIds[0],
+          description: `Bulk deleted ${foundIds.length} document(s)`,
+          metadata: { deletedCount: foundIds.length },
+        },
+        tx,
+      );
+    });
+
+    await Promise.all(docs.map((d) => storageService.delete(d.storageKey).catch(() => {})));
+    return { deletedCount: foundIds.length };
+  },
 };

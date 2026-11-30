@@ -4,7 +4,7 @@ import {
   DocumentLanguageSchema,
   UploadDocumentMetadataSchema,
 } from '@msds/shared';
-import { BadRequestError, parseUuidParam } from '../lib/errors.js';
+import { BadRequestError, parseBulkIds, parseUuidParam } from '../lib/errors.js';
 import { parsePagination } from '../lib/pagination.js';
 import { adminDocumentsService } from '../services/admin-documents.service.js';
 
@@ -163,6 +163,16 @@ export const adminDocumentsController = {
     try {
       const id = parseUuidParam(req.params.id, 'document ID');
       const data = await adminDocumentsService.remove(id, req.admin!.id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async bulkRemove(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids = parseBulkIds(req.body);
+      const data = await adminDocumentsService.bulkRemove(ids, req.admin!.id);
       res.json({ success: true, data });
     } catch (err) {
       next(err);

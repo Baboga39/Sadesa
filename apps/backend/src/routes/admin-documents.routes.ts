@@ -33,6 +33,11 @@ adminDocumentsRouter.patch(
   adminDocumentsController.promoteToCurrent,
 );
 adminDocumentsRouter.get('/:id/download', adminDocumentsController.download);
+adminDocumentsRouter.post(
+  '/bulk-delete',
+  requirePermission('DOCUMENTS_DELETE'),
+  adminDocumentsController.bulkRemove,
+);
 adminDocumentsRouter.delete(
   '/:id',
   requirePermission('DOCUMENTS_DELETE'),

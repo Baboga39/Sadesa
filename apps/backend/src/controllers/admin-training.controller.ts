@@ -6,7 +6,7 @@ import {
   UpdateTrainingCourseStatusSchema,
   UpsertTrainingRecordSchema,
 } from '@msds/shared';
-import { parseUuidParam } from '../lib/errors.js';
+import { parseBulkIds, parseUuidParam } from '../lib/errors.js';
 import { parsePagination } from '../lib/pagination.js';
 import { adminTrainingService } from '../services/admin-training.service.js';
 
@@ -71,6 +71,19 @@ export const adminTrainingController = {
     try {
       const id = parseUuidParam(req.params.id, 'course ID');
       const data = await adminTrainingService.deleteCourse(id, req.admin!.id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async bulkDeleteCourses(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids = parseBulkIds(req.body);
+      const data = await adminTrainingService.bulkDeleteCourses(
+        ids,
+        req.admin!.id,
+      );
       res.json({ success: true, data });
     } catch (err) {
       next(err);

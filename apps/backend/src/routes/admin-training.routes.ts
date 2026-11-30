@@ -9,6 +9,7 @@ adminTrainingRouter.get('/courses', adminTrainingController.listCourses);
 adminTrainingRouter.post('/courses', adminTrainingController.createCourse);
 adminTrainingRouter.put('/courses/:id', adminTrainingController.updateCourse);
 adminTrainingRouter.patch('/courses/:id/status', adminTrainingController.updateCourseStatus);
+adminTrainingRouter.post('/courses/bulk-delete', adminTrainingController.bulkDeleteCourses);
 adminTrainingRouter.delete('/courses/:id', adminTrainingController.deleteCourse);
 
 adminTrainingRouter.get('/courses/:id/attendance', adminTrainingController.getCourseAttendance);

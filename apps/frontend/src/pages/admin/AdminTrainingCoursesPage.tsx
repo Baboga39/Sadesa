@@ -40,6 +40,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { BulkDeleteBar } from "@/components/shared/BulkDeleteBar";
+import { useRowSelection } from "@/hooks/useRowSelection";
 
 interface AttendanceEmployee {
   employeeId: string;
@@ -131,6 +133,29 @@ export function AdminTrainingCoursesPage() {
   const totalPages = Math.max(1, Math.ceil(total / safePageSize));
   const courses = filtered.slice((page - 1) * safePageSize, page * safePageSize);
   const meta = { page, totalPages, total, limit: safePageSize };
+
+  const selection = useRowSelection(courses.map((c) => c.id));
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const res = await api.post<ApiSuccessResponse<{ deletedCount: number }>>(
+        "/admin/training/courses/bulk-delete",
+        { ids },
+      );
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      toast.success(`Đã xóa ${data.deletedCount} khóa đào tạo.`);
+      selection.clear();
+      queryClient.invalidateQueries({ queryKey: ["admin-training-courses-all"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-employees-all"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["public-training-employees-all"] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, t("common.somethingWentWrong")));
+    },
+  });
 
   const { data: departmentsRes } = useQuery({
     queryKey: ["admin-employee-departments"],
@@ -361,6 +386,16 @@ export function AdminTrainingCoursesPage() {
         </div>
       </Card>
 
+      <BulkDeleteBar
+        selectedCount={selection.selectedCount}
+        isDeleting={bulkDeleteMutation.isPending}
+        itemLabel="khóa đào tạo"
+        onClear={selection.clear}
+        onConfirmDelete={() =>
+          bulkDeleteMutation.mutate(Array.from(selection.selectedIds))
+        }
+      />
+
       {/* Table */}
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -386,6 +421,18 @@ export function AdminTrainingCoursesPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-surface-secondary text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                 <tr>
+                  <th className="w-10 py-3 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn tất cả khóa đào tạo trên trang"
+                      checked={selection.allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selection.someVisibleSelected;
+                      }}
+                      onChange={selection.toggleAllVisible}
+                      className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                    />
+                  </th>
                   <th className="px-4 py-3">{t("adminTrainingCourses.colCode")}</th>
                   <th className="px-4 py-3">{t("adminTrainingCourses.colTitle")}</th>
                   <th className="px-4 py-3">{t("adminTrainingCourses.colTrainer")}</th>
@@ -397,7 +444,21 @@ export function AdminTrainingCoursesPage() {
               </thead>
               <tbody className="divide-y divide-line bg-white">
                 {courses.map((course) => (
-                  <tr key={course.id} className="hover:bg-surface-secondary/50">
+                  <tr
+                    key={course.id}
+                    className={`hover:bg-surface-secondary/50 ${
+                      selection.selectedIds.has(course.id) ? "bg-primary/5" : ""
+                    }`}
+                  >
+                    <td className="w-10 py-3 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn ${course.title}`}
+                        checked={selection.selectedIds.has(course.id)}
+                        onChange={() => selection.toggleOne(course.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
+                      />
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-ink">
                       {course.courseCode}
                     </td>

@@ -4,6 +4,9 @@ import { z, ZodError } from 'zod';
 import multer from 'multer';
 
 const UuidSchema = z.string().uuid();
+const BulkIdsSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(500),
+});
 
 export function parseUuidParam(value: unknown, label = 'ID'): string {
   const result = UuidSchema.safeParse(value);
@@ -11,6 +14,11 @@ export function parseUuidParam(value: unknown, label = 'ID'): string {
     throw new BadRequestError(`Invalid ${label} format`);
   }
   return result.data;
+}
+
+export function parseBulkIds(body: unknown): string[] {
+  const { ids } = BulkIdsSchema.parse(body);
+  return Array.from(new Set(ids));
 }
 
 export class AppError extends Error {
