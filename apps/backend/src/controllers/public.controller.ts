@@ -11,7 +11,7 @@ export const publicController = {
         req.query.lang === 'EN' || req.query.lang === 'VI'
           ? req.query.lang
           : undefined;
-      const pagination = parsePagination(req, 10, false);
+      const pagination = parsePagination(req, 10, true);
 
       const result = await publicService.listChemicals(pagination, { q, lang });
       res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
@@ -90,7 +90,7 @@ export const publicController = {
         typeof req.query.department === 'string'
           ? req.query.department.trim()
           : '';
-      const pagination = parsePagination(req, 10, false);
+      const pagination = parsePagination(req, 10, true);
 
       const result = await publicService.listTrainingEmployees(pagination, {
         q,

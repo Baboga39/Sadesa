@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -26,19 +26,14 @@ import { EmptyState } from "@/components/shared/EmptyState";
 export function PublicLibraryPage() {
   const { t } = useI18n();
   const [searchInput, setSearchInput] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [langFilter, setLangFilter] = useState<"ALL" | DocumentLanguage>("ALL");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(searchInput.trim());
-      setPage(1);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+    setPage(1);
+  }, [searchInput, langFilter]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -55,32 +50,52 @@ export function PublicLibraryPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // Load ALL active chemicals once, filter/paginate client-side
   const {
-    data: resData,
+    data: allChemicals,
     isLoading,
     isError,
     error,
     refetch,
   } = useQuery({
-    queryKey: ["public-chemicals", debouncedQuery, langFilter, page, pageSize],
+    queryKey: ["public-chemicals-all"],
     queryFn: async () => {
       const res = await api.get<ApiSuccessResponse<PublicChemicalSummaryDTO[]>>(
         "/public/chemicals",
-        {
-          params: {
-            q: debouncedQuery || undefined,
-            lang: langFilter !== "ALL" ? langFilter : undefined,
-            page,
-            limit: pageSize,
-          },
-        },
+        { params: { limit: "all" } },
       );
-      return res.data;
+      return res.data.data ?? [];
     },
+    staleTime: 1000 * 60 * 5,
   });
 
-  const filteredChemicals = resData?.data ?? [];
-  const meta = resData?.meta;
+  const trimmedQuery = searchInput.trim();
+
+  const filtered = useMemo(() => {
+    let list = allChemicals ?? [];
+    if (langFilter !== "ALL") {
+      list = list.filter((c) => c.availableLanguages.includes(langFilter));
+    }
+    if (trimmedQuery) {
+      const q = trimmedQuery.toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.chemicalName.toLowerCase().includes(q) ||
+          c.chemicalCode.toLowerCase().includes(q) ||
+          c.description?.toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [allChemicals, langFilter, trimmedQuery]);
+
+  const total = filtered.length;
+  const safePageSize = Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const filteredChemicals = filtered.slice(
+    (page - 1) * safePageSize,
+    page * safePageSize,
+  );
+  const meta = { page, totalPages, total, limit: safePageSize };
 
   return (
     <div>
@@ -241,12 +256,12 @@ export function PublicLibraryPage() {
             icon={FlaskConical}
             title={t("publicLibrary.emptyTitle")}
             description={
-              debouncedQuery
-                ? t("publicLibrary.emptySearchDesc", { query: debouncedQuery })
+              trimmedQuery
+                ? t("publicLibrary.emptySearchDesc", { query: trimmedQuery })
                 : t("publicLibrary.emptyFilterDesc")
             }
             action={
-              debouncedQuery || langFilter !== "ALL" ? (
+              trimmedQuery || langFilter !== "ALL" ? (
                 <Button
                   variant="outline"
                   size="sm"

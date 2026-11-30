@@ -1,0 +1,33 @@
+databases:
+  - name: sadesa-msds-db
+    databaseName: chemical_msds
+    user: msds_user
+    plan: free
+
+services:
+  - type: web
+    name: sadesa-msds
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run db:generate && npm run build
+    startCommand: npm run db:migrate --workspace=apps/backend && npm run start --workspace=apps/backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sadesa-msds-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: LOCAL_STORAGE_DIR
+        value: ../../storage
+      - key: MAX_FILE_SIZE_MB
+        value: "20"

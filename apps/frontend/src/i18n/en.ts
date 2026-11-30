@@ -87,7 +87,7 @@ export const en = {
     selectLanguageTitle: 'Select MSDS Language',
     selectLanguageSubtitle: 'Choose your preferred language to view or download the latest active document.',
     noDocTitle: 'No MSDS document is currently available for this chemical.',
-    noDocDesc: 'Please contact your EHS administrator if you need a safety data sheet for this chemical.',
+    noDocDesc: 'Please contact your HSEadministrator if you need a safety data sheet for this chemical.',
     version: 'Version',
     revision: 'Revision',
     openDocument: 'Open document',

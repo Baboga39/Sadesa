@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -60,7 +60,6 @@ export function AdminChemicalsPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "inactive"
   >("all");
@@ -82,37 +81,45 @@ export function AdminChemicalsPage() {
   const [bulkError, setBulkError] = useState<string | null>(null);
   const bulkFileRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 200);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      "admin-chemicals",
-      debouncedSearch,
-      statusFilter,
-      page,
-      pageSize,
-    ],
+  // ── Load ALL chemicals once, filter/paginate client-side ──────────────────
+  const { data: allData, isLoading } = useQuery({
+    queryKey: ["admin-chemicals-all"],
     queryFn: async () => {
       const res = await api.get<ApiSuccessResponse<AdminChemicalItem[]>>(
         "/admin/chemicals",
-        {
-          params: {
-            q: debouncedSearch || undefined,
-            status: statusFilter,
-            page,
-            limit: pageSize,
-          },
-        },
+        { params: { limit: "all" } },
       );
-      return res.data;
+      return res.data.data ?? [];
     },
+    staleTime: 1000 * 60 * 5, // 5 phút không refetch lại
   });
+
+  // Client-side filter
+  const filtered = useMemo(() => {
+    let list = allData ?? [];
+    if (statusFilter === "active")   list = list.filter((c) => c.isActive);
+    if (statusFilter === "inactive") list = list.filter((c) => !c.isActive);
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.chemicalName.toLowerCase().includes(q) ||
+          c.chemicalCode.toLowerCase().includes(q) ||
+          c.description?.toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [allData, statusFilter, search]);
+
+  // Client-side pagination
+  const total = filtered.length;
+  const safePageSize = Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const items = filtered.slice((page - 1) * safePageSize, page * safePageSize);
+  const meta = { page, totalPages, total, limit: safePageSize };
+
+  // Reset to page 1 when filter/search changes
+  useEffect(() => { setPage(1); }, [search, statusFilter]);
 
   const {
     register,
@@ -165,7 +172,7 @@ export function AdminChemicalsPage() {
           : t("adminChemicals.toastCreated"),
       );
       setFormOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["admin-chemicals"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-chemicals-all"] });
       queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
     },
     onError: (err) => {
@@ -188,7 +195,7 @@ export function AdminChemicalsPage() {
         }),
       );
       setToggleTarget(null);
-      queryClient.invalidateQueries({ queryKey: ["admin-chemicals"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-chemicals-all"] });
       queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
     },
     onError: (err) => {
@@ -217,7 +224,7 @@ export function AdminChemicalsPage() {
       setBulkItems([]);
       setBulkFileName("");
       setBulkError(null);
-      queryClient.invalidateQueries({ queryKey: ["admin-chemicals"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-chemicals-all"] });
       queryClient.invalidateQueries({ queryKey: ["admin-chemicals-options"] });
       queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
     },
@@ -306,9 +313,6 @@ export function AdminChemicalsPage() {
     a.click();
     URL.revokeObjectURL(url);
   }
-
-  const items = data?.data ?? [];
-  const meta = data?.meta;
 
   return (
     <div className="space-y-6">
@@ -511,20 +515,18 @@ export function AdminChemicalsPage() {
         )}
 
         {/* Pagination */}
-        {meta ? (
-          <Pagination
-            page={meta.page}
-            totalPages={meta.totalPages}
-            total={meta.total}
-            limit={meta.limit}
-            pageSize={pageSize}
-            onPageChange={setPage}
-            onPageSizeChange={(nextSize) => {
-              setPageSize(nextSize);
-              setPage(1);
-            }}
-          />
-        ) : null}
+        <Pagination
+          page={meta.page}
+          totalPages={meta.totalPages}
+          total={meta.total}
+          limit={meta.limit}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+        />
       </Card>
 
       {/* Add / Edit Dialog */}

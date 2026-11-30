@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -87,6 +89,17 @@ export function createApp() {
   app.use('/api', (_req, _res, next) => {
     next(new NotFoundError('API endpoint not found'));
   });
+
+  // Optional single-service mode (e.g. Render): serve built frontend SPA
+  if (env.SERVE_FRONTEND === 'true') {
+    const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
+    if (fs.existsSync(frontendDist)) {
+      app.use(express.static(frontendDist));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(frontendDist, 'index.html'));
+      });
+    }
+  }
 
   app.use(errorHandler);
 

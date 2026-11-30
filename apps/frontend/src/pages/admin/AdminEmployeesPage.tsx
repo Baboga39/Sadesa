@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -51,7 +51,6 @@ export function AdminEmployeesPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [page, setPage] = useState(1);
@@ -69,37 +68,51 @@ export function AdminEmployeesPage() {
   const [bulkError, setBulkError] = useState<string | null>(null);
   const bulkFileRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 200);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  const { data: departmentsRes } = useQuery({
-    queryKey: ['admin-employee-departments'],
-    queryFn: async () => {
-      const res = await api.get<ApiSuccessResponse<string[]>>('/admin/employees/departments');
-      return res.data.data;
-    },
-  });
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['admin-employees', debouncedSearch, departmentFilter, statusFilter, page, pageSize],
+  // ── Load ALL employees once, filter/paginate client-side ──────────────────
+  const { data: allData, isLoading } = useQuery({
+    queryKey: ['admin-employees-all'],
     queryFn: async () => {
       const res = await api.get<ApiSuccessResponse<EmployeeDTO[]>>('/admin/employees', {
-        params: {
-          q: debouncedSearch || undefined,
-          department: departmentFilter || undefined,
-          status: statusFilter,
-          page,
-          limit: pageSize,
-        },
+        params: { limit: 'all' },
       });
-      return res.data;
+      return res.data.data ?? [];
     },
+    staleTime: 1000 * 60 * 5,
   });
+
+  // Departments derived from cached data (no extra API call needed)
+  const departmentsRes = useMemo(() => {
+    const depts = [...new Set((allData ?? []).map((e) => e.department))].sort();
+    return depts;
+  }, [allData]);
+
+  // Client-side filter
+  const filtered = useMemo(() => {
+    let list = allData ?? [];
+    if (statusFilter === 'active')   list = list.filter((e) => e.isActive);
+    if (statusFilter === 'inactive') list = list.filter((e) => !e.isActive);
+    if (departmentFilter) list = list.filter((e) => e.department === departmentFilter);
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (e) =>
+          e.fullName.toLowerCase().includes(q) ||
+          e.employeeCode.toLowerCase().includes(q) ||
+          e.department.toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [allData, statusFilter, departmentFilter, search]);
+
+  // Client-side pagination
+  const total = filtered.length;
+  const safePageSize = Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const employees = filtered.slice((page - 1) * safePageSize, page * safePageSize);
+  const meta = { page, totalPages, total, limit: safePageSize };
+
+  // Reset page on filter change
+  useEffect(() => { setPage(1); }, [search, statusFilter, departmentFilter]);
 
   const { data: employeeDetail, isLoading: detailLoading } = useQuery({
     queryKey: ['admin-employee-detail', historyEmployee?.id],
@@ -164,8 +177,7 @@ export function AdminEmployeesPage() {
     onSuccess: () => {
       toast.success(editingItem ? t('adminEmployees.toastUpdated') : t('adminEmployees.toastCreated'));
       setFormOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['admin-employees'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-employee-departments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-employees-all'] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, t('common.somethingWentWrong')));
@@ -183,7 +195,7 @@ export function AdminEmployeesPage() {
         item.isActive ? t('common.inactive') : t('common.active'),
       );
       setToggleTarget(null);
-      queryClient.invalidateQueries({ queryKey: ['admin-employees'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-employees-all'] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, t('common.somethingWentWrong')));
@@ -207,8 +219,8 @@ export function AdminEmployeesPage() {
       queryClient.invalidateQueries({
         queryKey: ['admin-employee-detail', payload.employeeId],
       });
-      queryClient.invalidateQueries({ queryKey: ['admin-employees'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-training-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-employees-all'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-training-courses-all'] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err));
@@ -232,8 +244,7 @@ export function AdminEmployeesPage() {
       setBulkOpen(false);
       setBulkItems([]);
       setBulkFileName('');
-      queryClient.invalidateQueries({ queryKey: ['admin-employees'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-employee-departments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-employees-all'] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err));
@@ -311,15 +322,13 @@ export function AdminEmployeesPage() {
     reader.readAsText(file);
   }
 
-  const employees = data?.data ?? [];
-  const meta = data?.meta;
   const departments = departmentsRes ?? [];
 
   async function handleExportReport(format: 'csv' | 'pdf') {
     try {
       const token = getAuthToken();
       const params = new URLSearchParams();
-      if (debouncedSearch) params.set('q', debouncedSearch);
+      if (search.trim()) params.set('q', search.trim());
       if (departmentFilter) params.set('department', departmentFilter);
       if (statusFilter) params.set('status', statusFilter);
 

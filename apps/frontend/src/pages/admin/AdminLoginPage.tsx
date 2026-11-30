@@ -9,7 +9,7 @@ import { api, getApiErrorMessage, setAuthToken } from '@/api/client';
 import { useI18n } from '@/i18n/I18nContext';
 import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, PasswordInput } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
 
 interface LoginResponse {
@@ -114,9 +114,8 @@ export function AdminLoginPage() {
               >
                 {t('adminLogin.passwordLabel')}
               </label>
-              <Input
+              <PasswordInput
                 id="password"
-                type="password"
                 autoComplete="current-password"
                 placeholder={t('adminLogin.passwordPlaceholder')}
                 hasError={Boolean(errors.password)}

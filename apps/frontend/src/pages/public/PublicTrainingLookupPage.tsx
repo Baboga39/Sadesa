@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -37,35 +37,32 @@ export function PublicTrainingLookupPage() {
   const selectedId = searchParams.get('employeeId') || '';
 
   const [searchInput, setSearchInput] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
   const [courseTab, setCourseTab] = useState<'all' | 'pending' | 'completed'>('all');
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(searchInput.trim());
-      setPage(1);
-    }, 200);
-    return () => clearTimeout(timer);
+    setPage(1);
   }, [searchInput]);
 
+  // Load ALL active employees once, filter/paginate client-side
   const {
-    data: listRes,
+    data: allEmployees,
     isLoading: listLoading,
     isError: listError,
     error: listErrObj,
     refetch: refetchList,
   } = useQuery({
-    queryKey: ['public-training-employees', debouncedQuery, page, pageSize],
+    queryKey: ['public-training-employees-all'],
     queryFn: async () => {
       const res = await api.get<ApiSuccessResponse<PublicEmployeeSummaryDTO[]>>(
         '/public/training/employees',
-        { params: { q: debouncedQuery || undefined, page, limit: pageSize } },
+        { params: { limit: 'all' } },
       );
-      return res.data;
+      return res.data.data ?? [];
     },
+    staleTime: 1000 * 60 * 5,
     enabled: !selectedId,
   });
 
@@ -95,8 +92,26 @@ export function PublicTrainingLookupPage() {
     setSearchParams({});
   }
 
-  const employees = listRes?.data ?? [];
-  const meta = listRes?.meta;
+  const filteredEmployees = useMemo(() => {
+    const list = allEmployees ?? [];
+    const q = searchInput.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (e) =>
+        e.fullName.toLowerCase().includes(q) ||
+        e.employeeCode.toLowerCase().includes(q) ||
+        e.department.toLowerCase().includes(q),
+    );
+  }, [allEmployees, searchInput]);
+
+  const total = filteredEmployees.length;
+  const safePageSize = Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const employees = filteredEmployees.slice(
+    (page - 1) * safePageSize,
+    page * safePageSize,
+  );
+  const meta = { page, totalPages, total, limit: safePageSize };
 
   return (
     <div>

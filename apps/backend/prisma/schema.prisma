@@ -65,7 +65,9 @@ model Chemical {
   documents ChemicalDocument[]
 
   @@index([chemicalName])
+  @@index([chemicalCode])
   @@index([isActive])
+  @@index([isActive, updatedAt(sort: Desc)])
   @@map("chemicals")
 }
 
@@ -142,6 +144,7 @@ model Employee {
 
   @@index([fullName])
   @@index([department])
+  @@index([department, isActive])
   @@index([isActive])
   @@map("employees")
 }
@@ -168,6 +171,7 @@ model TrainingCourse {
 
   @@index([title])
   @@index([isActive])
+  @@index([category, isActive])
   @@map("training_courses")
 }
 
@@ -188,6 +192,7 @@ model TrainingRecord {
 
   @@unique([employeeId, courseId])
   @@index([employeeId])
+  @@index([employeeId, completedAt(sort: Desc)])
   @@index([courseId])
   @@map("training_records")
 }

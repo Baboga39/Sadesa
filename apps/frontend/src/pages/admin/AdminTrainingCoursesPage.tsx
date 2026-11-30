@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -67,7 +67,6 @@ export function AdminTrainingCoursesPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "inactive"
   >("all");
@@ -93,37 +92,45 @@ export function AdminTrainingCoursesPage() {
     new Date().toISOString().slice(0, 10),
   );
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 200);
-    return () => clearTimeout(t);
-  }, [search]);
+  useEffect(() => { setPage(1); }, [search, statusFilter]);
 
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      "admin-training-courses",
-      debouncedSearch,
-      statusFilter,
-      page,
-      pageSize,
-    ],
+  // ── Load ALL courses once, filter/paginate client-side ────────────────────
+  const { data: allData, isLoading } = useQuery({
+    queryKey: ["admin-training-courses-all"],
     queryFn: async () => {
       const res = await api.get<ApiSuccessResponse<TrainingCourseDTO[]>>(
         "/admin/training/courses",
-        {
-          params: {
-            q: debouncedSearch || undefined,
-            status: statusFilter,
-            page,
-            limit: pageSize,
-          },
-        },
+        { params: { limit: "all" } },
       );
-      return res.data;
+      return res.data.data ?? [];
     },
+    staleTime: 1000 * 60 * 5,
   });
+
+  // Client-side filter
+  const filtered = useMemo(() => {
+    let list = allData ?? [];
+    if (statusFilter === "active")   list = list.filter((c) => c.isActive);
+    if (statusFilter === "inactive") list = list.filter((c) => !c.isActive);
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.courseCode.toLowerCase().includes(q) ||
+          c.category?.toLowerCase().includes(q) ||
+          c.trainer?.toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [allData, statusFilter, search]);
+
+  // Client-side pagination
+  const total = filtered.length;
+  const safePageSize = Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const courses = filtered.slice((page - 1) * safePageSize, page * safePageSize);
+  const meta = { page, totalPages, total, limit: safePageSize };
 
   const { data: departmentsRes } = useQuery({
     queryKey: ["admin-employee-departments"],
@@ -240,7 +247,7 @@ export function AdminTrainingCoursesPage() {
           : t("adminTrainingCourses.toastCreated"),
       );
       setFormOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["admin-training-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-training-courses-all"] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, t("common.somethingWentWrong")));
@@ -258,7 +265,7 @@ export function AdminTrainingCoursesPage() {
         item.isActive ? t("common.inactive") : t("common.active"),
       );
       setToggleTarget(null);
-      queryClient.invalidateQueries({ queryKey: ["admin-training-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-training-courses-all"] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, t("common.somethingWentWrong")));
@@ -278,17 +285,14 @@ export function AdminTrainingCoursesPage() {
     onSuccess: () => {
       toast.success(t("adminTrainingCourses.toastAttendanceSaved"));
       setAttendanceCourse(null);
-      queryClient.invalidateQueries({ queryKey: ["admin-training-courses"] });
-      queryClient.invalidateQueries({ queryKey: ["admin-employees"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-training-courses-all"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-employees-all"] });
       queryClient.invalidateQueries({ queryKey: ["admin-training-records"] });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err));
     },
   });
-
-  const courses = data?.data ?? [];
-  const meta = data?.meta;
 
   const filteredAttendanceEmployees = (attendanceData?.employees ?? []).filter(
     (e) => {

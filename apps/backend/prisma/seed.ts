@@ -1,209 +1,343 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+/**
+ * Seed script – SADESA Chemical MSDS Portal
+ *
+ * Dữ liệu mẫu:
+ *  - 1 admin SUPER_ADMIN
+ *  - 100 nhân viên (nhiều phòng ban)
+ *  - 200 loại hóa chất (đa dạng ngành da thuộc)
+ *  - 15 khóa học / năm (10 lặp lại định kỳ hằng năm, 5 chuyên đề)
+ *    → 3 năm (2024, 2025, 2026) = 45 course rows
+ *  - Training records liên kết nhân viên ↔ khóa học theo phòng ban & năm gia nhập
+ */
+
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma.js";
 import { env } from "../src/config/env.js";
-import {
-  computeSha256,
-  generateStorageKey,
-  storageService,
-} from "../src/services/storage.service.js";
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function pick<T>(arr: T[], seed: number): T {
+  return arr[Math.abs(seed) % arr.length];
+}
+
+function dateOf(year: number, month: number, day: number): Date {
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+// ─── Reference data ──────────────────────────────────────────────────────────
+
+const LAST_NAMES = [
+  "Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh", "Phan", "Vũ",
+  "Võ", "Đặng", "Bùi", "Đỗ", "Hồ", "Ngô", "Dương", "Lý",
+];
+const MID_NAMES = [
+  "Văn", "Thị", "Minh", "Thu", "Quốc", "Ngọc",
+  "Đức", "Thanh", "Hữu", "Bảo", "Gia", "Khánh",
+];
+const FIRST_NAMES = [
+  "An", "Bình", "Châu", "Dũng", "Đạt", "Hà", "Hải", "Hằng",
+  "Hiếu", "Hoàng", "Hùng", "Hương", "Khang", "Khoa", "Linh", "Long",
+  "Mai", "Minh", "Nam", "Ngân", "Ngọc", "Nhung", "Phong", "Phúc",
+  "Phương", "Quân", "Quỳnh", "Sơn", "Tâm", "Thảo", "Thắng", "Thịnh",
+  "Thủy", "Trang", "Trung", "Tú", "Tuấn", "Tùng", "Vy", "Yến",
+];
+const DEPARTMENTS = [
+  "Sản xuất",
+  "QA/QC",
+  "Kho hóa chất",
+  "An toàn - HSE",
+  "Kỹ thuật",
+  "Bảo trì",
+  "Đóng gói",
+];
+
+// ─── 200 hóa chất ─────────────────────────────────────────────────────────────
+
+const CHEMICAL_CATEGORIES = [
+  { prefix: "SADE", type: "Chất hoàn thiện da (Finish Coating)", base: "Gốc nước" },
+  { prefix: "BINDER", type: "Chất kết dính da (Binder)", base: "Polyurethane" },
+  { prefix: "RETANNER", type: "Chất tái thuộc (Retanning Agent)", base: "Tổng hợp" },
+  { prefix: "FATLIQ", type: "Chất dầu mỡ hóa da (Fatliquor)", base: "Sulfit hóa" },
+  { prefix: "DYE", type: "Thuốc nhuộm da (Leather Dye)", base: "Anionic" },
+  { prefix: "ACID", type: "Axit hữu cơ (Organic Acid)", base: "Hữu cơ" },
+  { prefix: "BASE", type: "Kiềm (Alkali/Base)", base: "Vô cơ" },
+  { prefix: "SOLV", type: "Dung môi (Solvent)", base: "Hữu cơ" },
+  { prefix: "CROSS", type: "Chất liên kết chéo (Crosslinker)", base: "Carbodiimide" },
+  { prefix: "PIGM", type: "Pigment màu (Colour Pigment)", base: "Gốc nước" },
+];
+
+function buildChemicals(): Array<{
+  code: string; name: string; description: string;
+}> {
+  const chemicals: Array<{ code: string; name: string; description: string }> = [];
+  let count = 0;
+  for (let cat = 0; cat < CHEMICAL_CATEGORIES.length && count < 200; cat++) {
+    const { prefix, type, base } = CHEMICAL_CATEGORIES[cat];
+    for (let i = 1; count < 200 && i <= 20; i++, count++) {
+      const code = `${String(4000 + count + 1)}`;
+      const name = `${prefix} ${["WHITE", "BLACK", "BROWN", "TAN", "RED", "BLUE", "GREY", "BEIGE", "OLIVE", "NAVY"][i % 10]} TP-${String(i).padStart(2, "0")}`;
+      chemicals.push({
+        code,
+        name,
+        description: `${type} – ${base}. Mã nội bộ SADESA ${code}. Phiên bản ${2 + (i % 3)}.0.`,
+      });
+    }
+  }
+  return chemicals;
+}
+
+// ─── 15 khóa học gốc (10 lặp lại + 5 chuyên đề/năm) ─────────────────────────
+
+interface CourseTemplate {
+  baseCode: string;         // e.g. "TRN-001"
+  title: string;
+  description: string;
+  category: string;
+  trainerRole: string;
+  monthDay: [number, number]; // [month, day] session date
+  isMandatory: boolean;
+  targetDepartments: string[];
+  isAnnualRecurring: boolean; // true = lặp 3 năm
+}
+
+const COURSE_TEMPLATES: CourseTemplate[] = [
+  // ── 10 khóa lặp lại hằng năm ─────────────────────────────────────────────
+  {
+    baseCode: "TRN-001",
+    title: "An toàn hóa chất cơ bản (MSDS & GHS)",
+    description: "Đọc hiểu phiếu an toàn hóa chất MSDS, nhận biết nhãn cảnh báo GHS và quy tắc lưu trữ an toàn.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Phạm Thu Hương (HSE)",
+    monthDay: [1, 15],
+    isMandatory: true,
+    targetDepartments: [],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-002",
+    title: "Phòng cháy chữa cháy & Thoát hiểm",
+    description: "Thực hành sử dụng bình chữa cháy, vòi phun và quy trình sơ tán khẩn cấp tại nhà máy.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Đội PCCC Cơ sở",
+    monthDay: [2, 10],
+    isMandatory: true,
+    targetDepartments: [],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-003",
+    title: "Sử dụng trang bị bảo hộ cá nhân (PPE)",
+    description: "Quy định mang kính bảo hộ, găng tay chống hóa chất, mặt nạ lọc hơi hữu cơ và giày bảo hộ.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Phạm Thu Hương (HSE)",
+    monthDay: [3, 5],
+    isMandatory: true,
+    targetDepartments: ["Sản xuất", "Kho hóa chất", "QA/QC", "Kỹ thuật", "Bảo trì", "Đóng gói"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-004",
+    title: "Xử lý sự cố tràn đổ hóa chất",
+    description: "Quy trình ứng phó nhanh, cô lập khu vực, sử dụng bộ Spill Kit và thu gom hóa chất tràn đổ.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Lê Minh Hoàng (HSE)",
+    monthDay: [3, 25],
+    isMandatory: true,
+    targetDepartments: ["Kho hóa chất", "Sản xuất", "An toàn - HSE"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-005",
+    title: "Sơ cấp cứu tai nạn lao động & Bỏng hóa chất",
+    description: "Kỹ năng rửa mắt khẩn cấp (Eyewash), sơ cứu bỏng hóa chất, hô hấp nhân tạo và băng bó.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Bộ phận Y tế Nhà máy",
+    monthDay: [4, 12],
+    isMandatory: true,
+    targetDepartments: [],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-006",
+    title: "An toàn điện & Khóa cô lập năng lượng (LOTO)",
+    description: "Quy trình Lockout/Tagout khi sửa chữa, bảo dưỡng thiết bị điện và máy pha trộn.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Võ Quốc Bảo (Kỹ thuật)",
+    monthDay: [5, 8],
+    isMandatory: true,
+    targetDepartments: ["Kỹ thuật", "Bảo trì", "Sản xuất"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-007",
+    title: "An toàn làm việc trên cao",
+    description: "Kiểm tra dây đai an toàn toàn thân, giàn giáo và quy tắc làm việc trên cao > 2m.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Lê Minh Hoàng (HSE)",
+    monthDay: [5, 22],
+    isMandatory: true,
+    targetDepartments: ["Bảo trì", "Kỹ thuật", "An toàn - HSE"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-008",
+    title: "An toàn làm việc trong không gian hạn chế",
+    description: "Đo khí độc/oxy trước khi vào bồn chứa, cấp phép làm việc và phương án cứu hộ.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Lê Minh Hoàng (HSE)",
+    monthDay: [6, 15],
+    isMandatory: true,
+    targetDepartments: ["Bảo trì", "Kỹ thuật", "An toàn - HSE"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-009",
+    title: "An toàn vận hành xe nâng & thiết bị nâng hạ",
+    description: "Kiểm tra xe nâng đầu ca, giới hạn tải trọng, di chuyển pallet hóa chất an toàn trong kho.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Trung tâm Huấn luyện ATVSLĐ",
+    monthDay: [7, 10],
+    isMandatory: true,
+    targetDepartments: ["Kho hóa chất", "Đóng gói", "Sản xuất"],
+    isAnnualRecurring: true,
+  },
+  {
+    baseCode: "TRN-010",
+    title: "Vệ sinh công nghiệp, 5S & Quản lý chất thải nguy hại",
+    description: "Phân loại rác thải dính hóa chất, thùng chứa chuẩn và duy trì 5S tại khu vực làm việc.",
+    category: "Định kỳ hằng năm",
+    trainerRole: "Phạm Thu Hương (HSE)",
+    monthDay: [8, 5],
+    isMandatory: true,
+    targetDepartments: [],
+    isAnnualRecurring: true,
+  },
+  // ── 5 khóa chuyên đề (không lặp lại theo năm – mỗi năm 1 lần chạy 1 lần) ──
+  {
+    baseCode: "TRN-011",
+    title: "Đào tạo hội nhập nhân viên mới (Onboarding)",
+    description: "Nội quy nhà máy, văn hóa an toàn SADESA và quy trình làm việc chuẩn.",
+    category: "Hội nhập (Onboarding)",
+    trainerRole: "Phòng Nhân sự",
+    monthDay: [2, 20],
+    isMandatory: false,
+    targetDepartments: [],
+    isAnnualRecurring: true, // cũng lặp vì mỗi năm có nhân viên mới
+  },
+  {
+    baseCode: "TRN-012",
+    title: "Đánh giá rủi ro an toàn công việc (JSA / Risk Assessment)",
+    description: "Phương pháp nhận diện mối nguy và đánh giá rủi ro trước khi vận hành quy trình mới.",
+    category: "Chuyên đề HSE",
+    trainerRole: "Phạm Thu Hương (HSE)",
+    monthDay: [4, 25],
+    isMandatory: false,
+    targetDepartments: ["An toàn - HSE", "Kỹ thuật", "Sản xuất", "QA/QC"],
+    isAnnualRecurring: false,
+  },
+  {
+    baseCode: "TRN-013",
+    title: "Hệ thống quản lý môi trường ISO 14001:2015",
+    description: "Nhận thức về khía cạnh môi trường, kiểm soát phát thải và tuân thủ pháp luật.",
+    category: "Tiêu chuẩn ISO",
+    trainerRole: "Ban ISO SADESA",
+    monthDay: [6, 28],
+    isMandatory: false,
+    targetDepartments: [],
+    isAnnualRecurring: false,
+  },
+  {
+    baseCode: "TRN-014",
+    title: "Kiểm soát chất lượng & Lấy mẫu hóa chất an toàn",
+    description: "Quy trình lấy mẫu kiểm nghiệm tại phòng Lab QA/QC và xử lý mẫu lưu.",
+    category: "Chuyên môn QA/QC",
+    trainerRole: "Trần Thị Bích Ngọc",
+    monthDay: [7, 24],
+    isMandatory: true,
+    targetDepartments: ["QA/QC", "Kho hóa chất"],
+    isAnnualRecurring: false,
+  },
+  {
+    baseCode: "TRN-015",
+    title: "Bảo trì phòng ngừa máy pha trộn & đường ống hóa chất",
+    description: "Kiểm tra van, gioăng phớt chống rò rỉ dung môi và bảo dưỡng định kỳ.",
+    category: "Kỹ thuật - Bảo trì",
+    trainerRole: "Võ Quốc Bảo",
+    monthDay: [8, 22],
+    isMandatory: true,
+    targetDepartments: ["Bảo trì", "Kỹ thuật"],
+    isAnnualRecurring: false,
+  },
+];
+
+const SEED_YEARS = [2024, 2025, 2026];
+
+// ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
-  const username = process.env.ADMIN_SEED_USERNAME || "admin";
-  const email = process.env.ADMIN_SEED_EMAIL || "admin@sadesa.local";
-  const password = process.env.ADMIN_SEED_PASSWORD || "ChangeMe123!";
+  // ── 1. Admin user ──────────────────────────────────────────────────────────
+  const username = process.env.ADMIN_SEED_USERNAME ?? "admin";
+  const email    = process.env.ADMIN_SEED_EMAIL    ?? "admin@sadesa.local";
+  const password = process.env.ADMIN_SEED_PASSWORD ?? "ChangeMe123!";
 
   let admin = await prisma.adminUser.findFirst({
     where: { OR: [{ username }, { email }] },
   });
-
   if (!admin) {
     const passwordHash = await bcrypt.hash(password, 12);
     admin = await prisma.adminUser.create({
-      data: {
-        username,
-        email,
-        passwordHash,
-        role: "SUPER_ADMIN",
-        isActive: true,
-      },
+      data: { username, email, passwordHash, role: "SUPER_ADMIN", isActive: true },
     });
-    console.log(
-      `✅ Created initial admin user: ${admin.username} (${admin.email})`,
-    );
+    console.log(`✅ Created admin: ${admin.username} (${admin.email})`);
   } else {
-    console.log(`ℹ️  Admin user already exists: ${admin.username}`);
+    console.log(`ℹ️  Admin exists: ${admin.username}`);
   }
 
-  // Ensure default PUBLIC_PORTAL_URL setting exists
+  // ── System setting ─────────────────────────────────────────────────────────
   await prisma.systemSetting.upsert({
     where: { key: "PUBLIC_PORTAL_URL" },
     update: {},
-    create: {
-      key: "PUBLIC_PORTAL_URL",
-      value: env.PUBLIC_PORTAL_URL,
-      updatedById: admin.id,
-    },
+    create: { key: "PUBLIC_PORTAL_URL", value: env.PUBLIC_PORTAL_URL, updatedById: admin.id },
   });
 
-  // Seed SADE WHITE TP (4436) if source PDFs are present
-  const rootDir = path.resolve(process.cwd(), "../..");
-  const enPdfPath = path.join(rootDir, "4436 - SADE WHITE TP eng 04_11_24.pdf");
-  const viPdfPath = path.join(
-    rootDir,
-    "storage/samples/4436-SADE-WHITE-TP-vi-04_11_24.pdf",
-  );
-
-  let chemical = await prisma.chemical.findUnique({
-    where: { chemicalCode: "4436" },
-  });
-
-  if (!chemical) {
-    chemical = await prisma.chemical.create({
-      data: {
-        chemicalCode: "4436",
-        chemicalName: "SADE WHITE TP",
-        description:
-          "Water-based finish coating for leather (SADESA Thailand Ltd.).",
-        isActive: true,
-        createdById: admin.id,
-        updatedById: admin.id,
-      },
-    });
-    console.log("✅ Created sample chemical: SADE WHITE TP (4436)");
-  }
-
-  const samples: Array<{
-    lang: "EN" | "VI";
-    filePath: string;
-    origName: string;
-  }> = [
-    {
-      lang: "EN",
-      filePath: enPdfPath,
-      origName: "4436 - SADE WHITE TP eng 04_11_24.pdf",
-    },
-    {
-      lang: "VI",
-      filePath: viPdfPath,
-      origName: "4436 - MSDS SADE WHITE TP vi 04_11_24.pdf",
-    },
-  ];
-
-  for (const sample of samples) {
-    const existingDoc = await prisma.chemicalDocument.findFirst({
-      where: {
-        chemicalId: chemical.id,
-        language: sample.lang,
-        isCurrent: true,
-      },
-    });
-
-    if (existingDoc) {
-      console.log(`ℹ️  Current ${sample.lang} MSDS for 4436 already seeded.`);
-      continue;
-    }
-
-    try {
-      const buffer = await fs.readFile(sample.filePath);
-      const storageKey = generateStorageKey(chemical.id, sample.lang);
-      const checksum = computeSha256(buffer);
-
-      await storageService.upload({
-        buffer,
-        storageKey,
-        mimeType: "application/pdf",
-      });
-
-      await prisma.chemicalDocument.create({
+  // ── 2. 200 hóa chất ────────────────────────────────────────────────────────
+  const chemList = buildChemicals();
+  let chemCreated = 0;
+  for (const c of chemList) {
+    const existing = await prisma.chemical.findUnique({ where: { chemicalCode: c.code } });
+    if (!existing) {
+      await prisma.chemical.create({
         data: {
-          chemicalId: chemical.id,
-          language: sample.lang,
-          version: "3",
-          revisionDate: new Date("2024-11-04T00:00:00.000Z"),
-          originalFileName: sample.origName,
-          storageKey,
-          fileSize: buffer.length,
-          mimeType: "application/pdf",
-          checksum,
-          isCurrent: true,
-          status: "ACTIVE",
-          notes:
-            "Initial imported MSDS document (Revision 04/11/2024, Version 3)",
-          uploadedById: admin.id,
+          chemicalCode: c.code,
+          chemicalName: c.name,
+          description:  c.description,
+          isActive:     true,
+          createdById:  admin.id,
+          updatedById:  admin.id,
         },
       });
-      console.log(
-        `✅ Imported ${sample.lang} MSDS v3 for SADE WHITE TP (4436)`,
-      );
-    } catch (err) {
-      console.warn(
-        `⚠️  Skipped ${sample.lang} sample (${sample.filePath}):`,
-        (err as Error).message,
-      );
+      chemCreated++;
     }
   }
+  console.log(`✅ Chemicals: ${chemCreated} created, ${chemList.length - chemCreated} already existed (total ${chemList.length}).`);
 
-  // --- Seed 100 Vietnamese Mock Employees & 18 Training Courses (10 Annual Recurring + 8 Specialized) ---
-  const lastNames = [
-    "Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh", "Phan", "Vũ",
-    "Võ", "Đặng", "Bùi", "Đỗ", "Hồ", "Ngô", "Dương", "Lý",
-  ];
-  const middleNames = [
-    "Văn", "Thị", "Minh", "Thu", "Quốc", "Ngọc",
-    "Đức", "Thanh", "Hữu", "Bảo", "Gia", "Khánh",
-  ];
-  const firstNames = [
-    "An", "Bình", "Châu", "Dũng", "Đạt", "Hà", "Hải", "Hằng",
-    "Hiếu", "Hoàng", "Hùng", "Hương", "Khang", "Khoa", "Linh", "Long",
-    "Mai", "Minh", "Nam", "Ngân", "Ngọc", "Nhung", "Phong", "Phúc",
-    "Phương", "Quân", "Quỳnh", "Sơn", "Tâm", "Thảo", "Thắng", "Thịnh",
-    "Thủy", "Trang", "Trung", "Tú", "Tuấn", "Tùng", "Vy", "Yến",
-  ];
-  const departments = [
-    "Sản xuất",
-    "QA/QC",
-    "Kho hóa chất",
-    "An toàn - HSE",
-    "Kỹ thuật",
-    "Bảo trì",
-    "Đóng gói",
-  ];
-
+  // ── 3. 100 nhân viên ───────────────────────────────────────────────────────
   const mockEmployees = Array.from({ length: 100 }, (_, idx) => {
     const num = idx + 1;
-    const employeeCode = `NV-${String(num).padStart(3, "0")}`;
-    const last = lastNames[(idx * 3 + 1) % lastNames.length];
-    const mid = middleNames[(idx * 5 + 2) % middleNames.length];
-    const first = firstNames[(idx * 7 + 3) % firstNames.length];
-    const department = departments[idx % departments.length];
-
-    const birthYear = 1986 + (idx % 17);
-    const birthMonth = String((idx % 12) + 1).padStart(2, "0");
-    const birthDay = String(((idx * 3) % 28) + 1).padStart(2, "0");
-
-    const onboardYear = 2020 + (idx % 7); // 2020..2026
-    const onboardMonth = String(((idx * 2) % 12) + 1).padStart(2, "0");
-    const onboardDay = String(((idx * 5) % 28) + 1).padStart(2, "0");
-
     return {
-      employeeCode,
-      fullName: `${last} ${mid} ${first}`,
-      dateOfBirth: `${birthYear}-${birthMonth}-${birthDay}`,
-      department,
-      onboardDate: `${onboardYear}-${onboardMonth}-${onboardDay}`,
+      employeeCode: `NV-${String(num).padStart(3, "0")}`,
+      fullName: `${pick(LAST_NAMES, idx * 3 + 1)} ${pick(MID_NAMES, idx * 5 + 2)} ${pick(FIRST_NAMES, idx * 7 + 3)}`,
+      dateOfBirth: dateOf(1986 + (idx % 17), (idx % 12) + 1, ((idx * 3) % 28) + 1),
+      department:  DEPARTMENTS[idx % DEPARTMENTS.length],
+      // Trải dài từ 2022 → 2026 để có cả nhân viên cũ và mới
+      onboardDate: dateOf(2022 + (idx % 5), ((idx * 2) % 12) + 1, ((idx * 5) % 28) + 1),
     };
   });
 
   await prisma.employee.createMany({
-    data: mockEmployees.map((emp) => ({
-      employeeCode: emp.employeeCode,
-      fullName: emp.fullName,
-      dateOfBirth: new Date(emp.dateOfBirth),
-      department: emp.department,
-      onboardDate: new Date(emp.onboardDate),
-      isActive: true,
+    data: mockEmployees.map((e) => ({
+      ...e,
+      isActive:    true,
       createdById: admin.id,
       updatedById: admin.id,
     })),
@@ -215,289 +349,153 @@ async function main() {
     select: { id: true, employeeCode: true, department: true, onboardDate: true },
   });
   const employeeMap = new Map(seededEmployees.map((e) => [e.employeeCode, e]));
-  console.log(`✅ Seeded ${mockEmployees.length} Vietnamese mock employees.`);
+  console.log(`✅ Employees: ${seededEmployees.length} ready.`);
 
-  // 18 courses in 1 year (2026): 10 annual recurring + 8 specialized/onboarding
-  const mockCourses = [
-    // --- 10 khóa đào tạo định kỳ lặp lại hằng năm ---
-    {
-      courseCode: "TRN-001",
-      title: "An toàn hóa chất cơ bản (MSDS & GHS) [Định kỳ hằng năm]",
-      description:
-        "Đọc hiểu phiếu an toàn hóa chất MSDS, nhận biết nhãn cảnh báo GHS và quy tắc lưu trữ an toàn.",
-      category: "Định kỳ hằng năm",
-      trainer: "Phạm Thu Hương (HSE)",
-      sessionDate: "2026-01-15",
-      isMandatory: true,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-002",
-      title: "Phòng cháy chữa cháy & Thoát hiểm [Định kỳ hằng năm]",
-      description:
-        "Thực hành sử dụng bình chữa cháy, vòi phun và quy trình sơ tán khẩn cấp tại nhà máy.",
-      category: "Định kỳ hằng năm",
-      trainer: "Đội PCCC Cơ sở",
-      sessionDate: "2026-02-10",
-      isMandatory: true,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-003",
-      title: "Sử dụng trang bị bảo hộ cá nhân (PPE) [Định kỳ hằng năm]",
-      description:
-        "Quy định mang kính bảo hộ, găng tay chống hóa chất, mặt nạ lọc hơi hữu cơ và giày bảo hộ.",
-      category: "Định kỳ hằng năm",
-      trainer: "Phạm Thu Hương (HSE)",
-      sessionDate: "2026-03-05",
-      isMandatory: true,
-      targetDepartments: ["Sản xuất", "Kho hóa chất", "QA/QC", "Kỹ thuật", "Bảo trì", "Đóng gói"],
-    },
-    {
-      courseCode: "TRN-004",
-      title: "Xử lý sự cố tràn đổ hóa chất [Định kỳ hằng năm]",
-      description:
-        "Quy trình ứng phó nhanh, cô lập khu vực, sử dụng bộ Spill Kit và thu gom hóa chất tràn đổ.",
-      category: "Định kỳ hằng năm",
-      trainer: "Lê Minh Hoàng (HSE)",
-      sessionDate: "2026-03-25",
-      isMandatory: true,
-      targetDepartments: ["Kho hóa chất", "Sản xuất", "An toàn - HSE"],
-    },
-    {
-      courseCode: "TRN-005",
-      title: "Sơ cấp cứu tai nạn lao động & Bỏng hóa chất [Định kỳ hằng năm]",
-      description:
-        "Kỹ năng rửa mắt khẩn cấp (Eyewash), sơ cứu bỏng hóa chất, hô hấp nhân tạo và băng bó.",
-      category: "Định kỳ hằng năm",
-      trainer: "Bộ phận Y tế Nhà máy",
-      sessionDate: "2026-04-12",
-      isMandatory: true,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-006",
-      title: "An toàn điện & Khóa cô lập năng lượng (LOTO) [Định kỳ hằng năm]",
-      description:
-        "Quy trình Lockout/Tagout khi sửa chữa, bảo dưỡng thiết bị điện và máy pha trộn.",
-      category: "Định kỳ hằng năm",
-      trainer: "Võ Quốc Bảo (Kỹ thuật)",
-      sessionDate: "2026-05-08",
-      isMandatory: true,
-      targetDepartments: ["Kỹ thuật", "Bảo trì", "Sản xuất"],
-    },
-    {
-      courseCode: "TRN-007",
-      title: "An toàn làm việc trên cao [Định kỳ hằng năm]",
-      description:
-        "Kiểm tra dây đai an toàn toàn thân, giàn giáo và quy tắc làm việc trên cao > 2m.",
-      category: "Định kỳ hằng năm",
-      trainer: "Lê Minh Hoàng (HSE)",
-      sessionDate: "2026-05-22",
-      isMandatory: true,
-      targetDepartments: ["Bảo trì", "Kỹ thuật", "An toàn - HSE"],
-    },
-    {
-      courseCode: "TRN-008",
-      title: "An toàn làm việc trong không gian hạn chế [Định kỳ hằng năm]",
-      description:
-        "Đo khí độc/oxy trước khi vào bồn chứa, cấp phép làm việc và phương án cứu hộ.",
-      category: "Định kỳ hằng năm",
-      trainer: "Lê Minh Hoàng (HSE)",
-      sessionDate: "2026-06-15",
-      isMandatory: true,
-      targetDepartments: ["Bảo trì", "Kỹ thuật", "An toàn - HSE"],
-    },
-    {
-      courseCode: "TRN-009",
-      title: "An toàn vận hành xe nâng & thiết bị nâng hạ [Định kỳ hằng năm]",
-      description:
-        "Kiểm tra xe nâng đầu ca, giới hạn tải trọng, di chuyển pallet hóa chất an toàn trong kho.",
-      category: "Định kỳ hằng năm",
-      trainer: "Trung tâm Huấn luyện ATVSLĐ",
-      sessionDate: "2026-07-10",
-      isMandatory: true,
-      targetDepartments: ["Kho hóa chất", "Đóng gói", "Sản xuất"],
-    },
-    {
-      courseCode: "TRN-010",
-      title: "Vệ sinh công nghiệp, 5S & Quản lý chất thải nguy hại [Định kỳ hằng năm]",
-      description:
-        "Phân loại rác thải dính hóa chất, thùng chứa chuẩn và duy trì 5S tại khu vực làm việc.",
-      category: "Định kỳ hằng năm",
-      trainer: "Phạm Thu Hương (HSE)",
-      sessionDate: "2026-08-05",
-      isMandatory: true,
-      targetDepartments: [] as string[],
-    },
+  // ── 4. Khóa học – 15 loại × 3 năm (các khóa lặp lại) ─────────────────────
+  // Mỗi năm: 10 khóa lặp lại (TRN-001..010, TRN-011) + 5 khóa chuyên đề
+  // Khóa lặp lại: courseCode = "TRN-001-2024", "TRN-001-2025", ...
+  // Khóa không lặp: courseCode = "TRN-012", "TRN-013", ... (chạy 1 lần trong 2024)
 
-    // --- 8 khóa đào tạo chuyên đề / hội nhập bổ sung trong năm ---
-    {
-      courseCode: "TRN-011",
-      title: "Đào tạo hội nhập nhân viên mới (Onboarding Q1/2026)",
-      description: "Nội quy nhà máy, văn hóa an toàn SADESA và quy trình làm việc chuẩn.",
-      category: "Hội nhập (Onboarding)",
-      trainer: "Phòng Nhân sự",
-      sessionDate: "2026-02-20",
-      isMandatory: false,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-012",
-      title: "Đánh giá rủi ro an toàn công việc (JSA / Risk Assessment)",
-      description: "Phương pháp nhận diện mối nguy và đánh giá rủi ro trước khi vận hành quy trình mới.",
-      category: "Chuyên đề HSE",
-      trainer: "Phạm Thu Hương (HSE)",
-      sessionDate: "2026-04-25",
-      isMandatory: false,
-      targetDepartments: ["An toàn - HSE", "Kỹ thuật", "Sản xuất", "QA/QC"],
-    },
-    {
-      courseCode: "TRN-013",
-      title: "Hệ thống quản lý môi trường ISO 14001:2015",
-      description: "Nhận thức về khía cạnh môi trường, kiểm soát phát thải và tuân thủ pháp luật.",
-      category: "Tiêu chuẩn ISO",
-      trainer: "Ban ISO SADESA",
-      sessionDate: "2026-06-28",
-      isMandatory: false,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-014",
-      title: "Kiểm soát chất lượng & Lấy mẫu hóa chất an toàn",
-      description: "Quy trình lấy mẫu kiểm nghiệm tại phòng Lab QA/QC và xử lý mẫu lưu.",
-      category: "Chuyên môn QA/QC",
-      trainer: "Trần Thị Bích Ngọc",
-      sessionDate: "2026-07-24",
-      isMandatory: true,
-      targetDepartments: ["QA/QC", "Kho hóa chất"],
-    },
-    {
-      courseCode: "TRN-015",
-      title: "Bảo trì phòng ngừa máy pha trộn & đường ống hóa chất",
-      description: "Kiểm tra van, gioăng phớt chống rò rỉ dung môi và bảo dưỡng định kỳ.",
-      category: "Kỹ thuật - Bảo trì",
-      trainer: "Võ Quốc Bảo",
-      sessionDate: "2026-08-22",
-      isMandatory: true,
-      targetDepartments: ["Bảo trì", "Kỹ thuật"],
-    },
-    {
-      courseCode: "TRN-016",
-      title: "An toàn đóng gói, dán nhãn & vận chuyển hàng nguy hiểm",
-      description: "Quy cách đóng thùng, niêm phong, dán tem cảnh báo GHS trước khi xuất kho.",
-      category: "Kho & Đóng gói",
-      trainer: "Lê Minh Hoàng",
-      sessionDate: "2026-09-18",
-      isMandatory: true,
-      targetDepartments: ["Đóng gói", "Kho hóa chất"],
-    },
-    {
-      courseCode: "TRN-017",
-      title: "Diễn tập ứng phó khẩn cấp toàn nhà máy (Đợt 2/2026)",
-      description: "Diễn tập tổng hợp kịch bản cháy nổ kết hợp rò rỉ hóa chất tại xưởng.",
-      category: "Diễn tập",
-      trainer: "Ban Chỉ huy PCCC & HSE",
-      sessionDate: "2026-10-15",
-      isMandatory: true,
-      targetDepartments: [] as string[],
-    },
-    {
-      courseCode: "TRN-018",
-      title: "Đào tạo hội nhập nhân viên mới (Onboarding Q4/2026)",
-      description: "Nội quy nhà máy, văn hóa an toàn SADESA dành cho nhân sự mới quý 4.",
-      category: "Hội nhập (Onboarding)",
-      trainer: "Phòng Nhân sự",
-      sessionDate: "2026-11-05",
-      isMandatory: false,
-      targetDepartments: [] as string[],
-    },
-  ];
-
-  const seededCourses: Array<{
-    id: string;
-    courseCode: string;
-    sessionDate: Date | null;
+  interface CourseRow {
+    id:                string;
+    courseCode:        string;
+    sessionDate:       Date | null;
     targetDepartments: string[];
-  }> = [];
-
-  for (const c of mockCourses) {
-    const row = await prisma.trainingCourse.upsert({
-      where: { courseCode: c.courseCode },
-      update: {
-        title: c.title,
-        description: c.description,
-        category: c.category,
-        trainer: c.trainer,
-        sessionDate: new Date(c.sessionDate),
-        isMandatory: c.isMandatory,
-        targetDepartments: c.targetDepartments,
-      },
-      create: {
-        courseCode: c.courseCode,
-        title: c.title,
-        description: c.description,
-        category: c.category,
-        trainer: c.trainer,
-        sessionDate: new Date(c.sessionDate),
-        isMandatory: c.isMandatory,
-        targetDepartments: c.targetDepartments,
-        isActive: true,
-        createdById: admin.id,
-        updatedById: admin.id,
-      },
-    });
-    seededCourses.push({
-      id: row.id,
-      courseCode: row.courseCode,
-      sessionDate: row.sessionDate,
-      targetDepartments: row.targetDepartments,
-    });
+    year:              number;
   }
-  console.log(`✅ Seeded ${mockCourses.length} training courses (10 annual recurring + 8 specialized).`);
+  const seededCourseRows: CourseRow[] = [];
 
-  const recordRows: Array<{
-    employeeId: string;
-    courseId: string;
+  for (const tpl of COURSE_TEMPLATES) {
+    if (tpl.isAnnualRecurring) {
+      // Tạo 1 row cho mỗi năm
+      for (const year of SEED_YEARS) {
+        const courseCode = `${tpl.baseCode}-${year}`;
+        const sessionDate = dateOf(year, tpl.monthDay[0], tpl.monthDay[1]);
+        const title = `${tpl.title} [${year}]`;
+        const row = await prisma.trainingCourse.upsert({
+          where: { courseCode },
+          update: { title, sessionDate, updatedById: admin.id },
+          create: {
+            courseCode,
+            title,
+            description:       tpl.description,
+            category:          tpl.category,
+            trainer:           tpl.trainerRole,
+            sessionDate,
+            isMandatory:       tpl.isMandatory,
+            targetDepartments: tpl.targetDepartments,
+            isActive:          true,
+            createdById:       admin.id,
+            updatedById:       admin.id,
+          },
+        });
+        seededCourseRows.push({
+          id:                row.id,
+          courseCode:        row.courseCode,
+          sessionDate:       row.sessionDate,
+          targetDepartments: row.targetDepartments,
+          year,
+        });
+      }
+    } else {
+      // Chạy 1 lần duy nhất (năm 2024)
+      const year = 2024;
+      const courseCode = tpl.baseCode;
+      const sessionDate = dateOf(year, tpl.monthDay[0], tpl.monthDay[1]);
+      const row = await prisma.trainingCourse.upsert({
+        where: { courseCode },
+        update: { sessionDate, updatedById: admin.id },
+        create: {
+          courseCode,
+          title:             tpl.title,
+          description:       tpl.description,
+          category:          tpl.category,
+          trainer:           tpl.trainerRole,
+          sessionDate,
+          isMandatory:       tpl.isMandatory,
+          targetDepartments: tpl.targetDepartments,
+          isActive:          true,
+          createdById:       admin.id,
+          updatedById:       admin.id,
+        },
+      });
+      seededCourseRows.push({
+        id:                row.id,
+        courseCode:        row.courseCode,
+        sessionDate:       row.sessionDate,
+        targetDepartments: row.targetDepartments,
+        year,
+      });
+    }
+  }
+  console.log(`✅ Training courses: ${seededCourseRows.length} rows upserted.`);
+
+  // ── 5. Training records – liên kết nhân viên ↔ khóa học ───────────────────
+  // Mỗi nhân viên chỉ được tham gia khóa học sau ngày onboard của họ.
+  // Tỷ lệ hoàn thành: 80% cho nhân viên cũ (onboard < năm khóa học),
+  //                   40% cho nhân viên mới (onboard = năm khóa học).
+  // Unique constraint: (employeeId, courseId) → dùng skipDuplicates.
+
+  const recordPayloads: Array<{
+    employeeId:  string;
+    courseId:    string;
     completedAt: Date;
-    notes: string | null;
+    notes:       string | null;
     recordedById: string;
   }> = [];
 
-  mockEmployees.forEach((empInput, empIdx) => {
+  for (let empIdx = 0; empIdx < mockEmployees.length; empIdx++) {
+    const empInput = mockEmployees[empIdx];
     const emp = employeeMap.get(empInput.employeeCode);
-    if (!emp) return;
+    if (!emp) continue;
 
-    const isNewHire2026 = emp.onboardDate.getFullYear() >= 2026;
-    seededCourses.forEach((course, courseIdx) => {
+    const empOnboardYear = emp.onboardDate.getFullYear();
+
+    for (let cIdx = 0; cIdx < seededCourseRows.length; cIdx++) {
+      const course = seededCourseRows[cIdx];
+
+      // Nhân viên chưa onboard thì chưa được học
+      if (empOnboardYear > course.year) continue;
+
+      // Kiểm tra phòng ban khớp
       const deptMatch =
         course.targetDepartments.length === 0 ||
         course.targetDepartments.includes(emp.department);
-      if (!deptMatch) return;
+      if (!deptMatch) continue;
 
-      // Deterministic realistic completion rate:
-      // Veteran staff (~80-90%), 2026 new hires (~30%)
-      const hash = (empIdx * 31 + courseIdx * 17) % 10;
-      const shouldComplete = isNewHire2026 ? hash < 3 : hash < 8;
-      if (!shouldComplete) return;
+      // Tỷ lệ hoàn thành xác định (deterministic)
+      const isNewHire = empOnboardYear === course.year;
+      const hash = (empIdx * 31 + cIdx * 17) % 10;
+      const threshold = isNewHire ? 4 : 8; // 40% vs 80%
+      if (hash >= threshold) continue;
 
-      recordRows.push({
-        employeeId: emp.id,
-        courseId: course.id,
-        completedAt: course.sessionDate ?? new Date("2026-06-01"),
-        notes: courseIdx === 0 && empIdx % 5 === 0 ? "Đạt 95/100" : null,
+      recordPayloads.push({
+        employeeId:   emp.id,
+        courseId:     course.id,
+        completedAt:  course.sessionDate ?? dateOf(course.year, 6, 1),
+        notes:        empIdx % 7 === 0 ? "Đạt yêu cầu, điểm 95/100" : null,
         recordedById: admin.id,
       });
-    });
-  });
-
-  if (recordRows.length > 0) {
-    await prisma.trainingRecord.createMany({
-      data: recordRows,
-      skipDuplicates: true,
-    });
+    }
   }
-  console.log(`✅ Seeded ${recordRows.length} training completion records.`);
+
+  // Insert theo batch 500 để tránh quá tải
+  const BATCH = 500;
+  let inserted = 0;
+  for (let i = 0; i < recordPayloads.length; i += BATCH) {
+    const slice = recordPayloads.slice(i, i + BATCH);
+    await prisma.trainingRecord.createMany({ data: slice, skipDuplicates: true });
+    inserted += slice.length;
+  }
+  console.log(`✅ Training records: ${inserted} completion records seeded.`);
+
+  // ── Summary ────────────────────────────────────────────────────────────────
+  console.log("\n📊 Seed Summary:");
+  console.log(`   Admin users    : 1`);
+  console.log(`   Chemicals      : ${chemList.length}`);
+  console.log(`   Employees      : ${seededEmployees.length}`);
+  console.log(`   Training courses (rows): ${seededCourseRows.length} (11 annual×3yr + 4 one-time = 37 rows)`);
+  console.log(`   Training records: ~${inserted}`);
 }
 
 main()

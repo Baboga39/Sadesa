@@ -95,7 +95,7 @@ export const vi: TranslationDict = {
     selectLanguageTitle: 'Chọn ngôn ngữ MSDS',
     selectLanguageSubtitle: 'Chọn ngôn ngữ bạn muốn để xem hoặc tải phiên bản mới nhất.',
     noDocTitle: 'Hiện chưa có tài liệu MSDS nào cho hóa chất này.',
-    noDocDesc: 'Vui lòng liên hệ quản trị viên EHS nếu bạn cần phiếu an toàn hóa chất.',
+    noDocDesc: 'Vui lòng liên hệ quản trị viên HSEnếu bạn cần phiếu an toàn hóa chất.',
     version: 'Phiên bản',
     revision: 'Ngày hiệu lực',
     openDocument: 'Mở tài liệu',

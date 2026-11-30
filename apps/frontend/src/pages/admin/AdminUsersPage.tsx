@@ -21,7 +21,7 @@ import { api, getApiErrorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { formatDate } from "@/libs/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, PasswordInput } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Pagination, type PageSizeOption } from "@/components/ui/pagination";
@@ -403,8 +403,7 @@ export function AdminUsersPage() {
                     ? t("adminUsers.fieldPasswordNew")
                     : t("adminUsers.fieldPassword")}
                 </label>
-                <Input
-                  type="password"
+                <PasswordInput
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={
