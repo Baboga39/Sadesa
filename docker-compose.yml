@@ -4,15 +4,13 @@ services:
     container_name: msds-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: msds_user
-      POSTGRES_PASSWORD: msds_password
-      POSTGRES_DB: chemical_msds
-    ports:
-      - "5433:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-msds_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-chemical_msds}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U msds_user -d chemical_msds"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-msds_user} -d ${POSTGRES_DB:-chemical_msds}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -27,18 +25,16 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://msds_user:msds_password@postgres:5432/chemical_msds?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-msds_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-chemical_msds}?schema=public
       PORT: 4000
       NODE_ENV: production
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
-      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-long-random-secret-in-production-min-32-chars}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       PUBLIC_PORTAL_URL: ${PUBLIC_PORTAL_URL:-http://localhost:8080}
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
       LOCAL_STORAGE_DIR: /app/storage
       MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-20}
-    ports:
-      - "4000:4000"
     volumes:
       - msds_storage:/app/storage
 

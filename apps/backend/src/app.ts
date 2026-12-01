@@ -23,7 +23,20 @@ export function createApp() {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          fontSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          workerSrc: ["'self'", 'blob:'],
+          objectSrc: ["'self'", 'blob:'],
+          frameSrc: ["'self'", 'blob:'],
+          frameAncestors: ["'self'"],
+        },
+      },
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }),
   );

@@ -148,6 +148,12 @@ export const adminUsersService = {
         ? await bcrypt.hash(input.password, 12)
         : undefined;
 
+    const shouldRevokeTokens =
+      Boolean(passwordHash) ||
+      input.isActive === false ||
+      input.role !== undefined ||
+      input.permissions !== undefined;
+
     const updated = await prisma.$transaction(async (tx) => {
       const user = await tx.adminUser.update({
         where: { id: target.id },
@@ -159,6 +165,7 @@ export const adminUsersService = {
             ? { permissions: input.permissions }
             : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(shouldRevokeTokens ? { tokenVersion: { increment: 1 } } : {}),
         },
         select: USER_SELECT,
       });

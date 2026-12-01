@@ -28,6 +28,7 @@ declare global {
 interface JwtPayload {
   sub: string;
   role: AdminRole;
+  tv?: number;
 }
 
 export function resolveEffectivePermissions(
@@ -74,11 +75,12 @@ export async function requireAdmin(
         role: true,
         permissions: true,
         isActive: true,
+        tokenVersion: true,
       },
     });
 
-    if (!user || !user.isActive) {
-      throw new UnauthorizedError('Account is inactive or no longer exists');
+    if (!user || !user.isActive || payload.tv !== user.tokenVersion) {
+      throw new UnauthorizedError('Session expired or invalid authentication token');
     }
 
     req.admin = {

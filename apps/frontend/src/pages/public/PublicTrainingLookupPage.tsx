@@ -227,7 +227,10 @@ export function PublicTrainingLookupPage() {
                         <div className="flex items-center gap-1.5">
                           <Cake className="h-3.5 w-3.5 text-ink-muted" />
                           <span>
-                            {t('publicTraining.dob')} {formatDate(detailData.employee.dateOfBirth)}
+                            {t('publicTraining.dob')}{' '}
+                            {detailData.employee.dateOfBirth.includes('*')
+                              ? detailData.employee.dateOfBirth
+                              : formatDate(detailData.employee.dateOfBirth)}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">

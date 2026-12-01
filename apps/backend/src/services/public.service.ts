@@ -378,7 +378,7 @@ export const publicService = {
         completed: Boolean(rec),
         completedAt: rec ? rec.completedAt.toISOString() : null,
         trainerName: rec?.trainerName ?? c.trainer ?? null,
-        notes: rec?.notes ?? null,
+        notes: null,
       };
       if (rec) {
         completedCourses.push(item);
@@ -392,7 +392,7 @@ export const publicService = {
         id: employee.id,
         employeeCode: employee.employeeCode,
         fullName: employee.fullName,
-        dateOfBirth: employee.dateOfBirth.toISOString().slice(0, 10),
+        dateOfBirth: `${employee.dateOfBirth.getUTCFullYear()}-**-**`,
         department: employee.department,
         onboardDate: employee.onboardDate.toISOString().slice(0, 10),
       },

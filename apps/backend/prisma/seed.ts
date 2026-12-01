@@ -278,7 +278,13 @@ async function main() {
   // ── 1. Admin user ──────────────────────────────────────────────────────────
   const username = process.env.ADMIN_SEED_USERNAME ?? "admin";
   const email    = process.env.ADMIN_SEED_EMAIL    ?? "admin@sadesa.local";
-  const password = process.env.ADMIN_SEED_PASSWORD ?? "ChangeMe123!";
+  const envPass  = process.env.ADMIN_SEED_PASSWORD;
+  if (process.env.NODE_ENV === "production" && (!envPass || envPass.length < 12)) {
+    throw new Error(
+      "ADMIN_SEED_PASSWORD must be set (min 12 characters) when running seed in production.",
+    );
+  }
+  const password = envPass ?? "ChangeMe123!";
 
   let admin = await prisma.adminUser.findFirst({
     where: { OR: [{ username }, { email }] },

@@ -25,7 +25,7 @@ export const adminAuthService = {
     }
 
     const token = jwt.sign(
-      { sub: user.id, role: user.role },
+      { sub: user.id, role: user.role, tv: user.tokenVersion },
       env.JWT_SECRET,
       {
         algorithm: 'HS256',
@@ -54,12 +54,21 @@ export const adminAuthService = {
   },
 
   async logout(adminId: string, username: string) {
-    await recordAuditLog({
-      userId: adminId,
-      action: 'ADMIN_LOGOUT',
-      entityType: 'AdminUser',
-      entityId: adminId,
-      description: `Administrator ${username} logged out`,
+    await prisma.$transaction(async (tx) => {
+      await tx.adminUser.update({
+        where: { id: adminId },
+        data: { tokenVersion: { increment: 1 } },
+      });
+      await recordAuditLog(
+        {
+          userId: adminId,
+          action: 'ADMIN_LOGOUT',
+          entityType: 'AdminUser',
+          entityId: adminId,
+          description: `Administrator ${username} logged out`,
+        },
+        tx,
+      );
     });
 
     return { message: 'Logged out successfully' };
