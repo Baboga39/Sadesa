@@ -146,7 +146,7 @@ export function PublicTrainingLookupPage() {
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder={t('publicTraining.searchPlaceholder')}
                   aria-label={t('publicTraining.searchPlaceholder')}
-                  className="h-12 w-full rounded-xl border border-line bg-surface-secondary pl-12 pr-10 text-sm text-ink shadow-subtle transition focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  className="h-12 w-full rounded-xl border border-line bg-surface-secondary pl-12 pr-10 text-base text-ink shadow-subtle transition focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                 />
                 {searchInput && (
                   <button

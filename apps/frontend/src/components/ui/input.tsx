@@ -11,7 +11,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     <input
       ref={ref}
       className={cn(
-        'flex h-10 w-full rounded-md border bg-white px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted transition-colors duration-150',
+        'flex h-10 w-full rounded-md border bg-white px-3.5 py-2 text-base text-ink placeholder:text-ink-muted transition-colors duration-150 sm:text-sm',
         'focus:outline-none focus:ring-2 focus:ring-primary/15 focus:border-primary',
         'disabled:cursor-not-allowed disabled:bg-surface-secondary disabled:opacity-60',
         hasError
@@ -63,7 +63,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
     <textarea
       ref={ref}
       className={cn(
-        'flex min-h-[84px] w-full rounded-md border bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted transition-colors duration-150',
+        'flex min-h-[84px] w-full rounded-md border bg-white px-3.5 py-2.5 text-base text-ink placeholder:text-ink-muted transition-colors duration-150 sm:text-sm',
         'focus:outline-none focus:ring-2 focus:ring-primary/15 focus:border-primary',
         'disabled:cursor-not-allowed disabled:bg-surface-secondary disabled:opacity-60',
         hasError

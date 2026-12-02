@@ -160,7 +160,7 @@ export function PublicLibraryPage() {
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder={t("publicLibrary.searchPlaceholder")}
                 aria-label={t("publicLibrary.searchAria")}
-                className="h-12 w-full rounded-xl border border-line bg-white pl-11 pr-12 text-sm text-ink shadow-card placeholder:text-ink-muted transition-all duration-150 hover:border-slate-300 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15"
+                className="h-12 w-full rounded-xl border border-line bg-white pl-11 pr-12 text-base text-ink shadow-card placeholder:text-ink-muted transition-all duration-150 hover:border-slate-300 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 sm:text-sm"
               />
               {searchInput ? (
                 <button
